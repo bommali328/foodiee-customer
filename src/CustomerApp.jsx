@@ -12,13 +12,78 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import logo from './assets/logo.png';
 import { Capacitor } from '@capacitor/core';
 import { PushNotifications } from '@capacitor/push-notifications';
+import { Geolocation } from '@capacitor/geolocation';
 
+import grocery1 from './assets/grocery1.jpg';
+import grocery2 from './assets/grocery2.jpg';
+import grocery3 from './assets/grocery3.jpg';
+import grocery4 from './assets/grocery4.jpg';
+import grocery5 from './assets/grocery5.jpg';
 
+import sweet1 from './assets/sweet1.jpg';
+import sweet2 from './assets/sweet2.jpg';
+import sweet3 from './assets/sweet3.jpg';
+import sweet4 from './assets/sweet4.jpg';
+import sweet5 from './assets/sweet5.jpg';
 
+import dish1 from './assets/dish1.jpg';
+import dish2 from './assets/dish2.jpg';
+import dish3 from './assets/dish3.jpg';
+import dish4 from './assets/dish4.jpg';
+import dish5 from './assets/dish5.jpg';
+import dish6 from './assets/dish6.jpg';
+import dish7 from './assets/dish7.jpg';
+import dish8 from './assets/dish8.jpg';
+import dish9 from './assets/dish9.jpg';
+import dish10 from './assets/dish10.jpg';
+import dish11 from './assets/dish11.jpg';
+import dish12 from './assets/dish12.jpg';
 
 // ✅ BASE URL UPDATE (AWS)
 const API_BASE_URL = import.meta.env.VITE_API_URL || "https://api.foodiee.shop";
 
+const RAZORPAY_KEY_ID = import.meta.env.VITE_RAZORPAY_KEY_ID || '';
+
+const loadRazorpayCheckoutScript = () =>
+  new Promise((resolve, reject) => {
+    if (typeof window !== 'undefined' && window.Razorpay) {
+      resolve(window.Razorpay);
+      return;
+    }
+    const existing = document.querySelector(
+      'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
+    );
+    if (existing) {
+      existing.addEventListener('load', () => resolve(window.Razorpay));
+      existing.addEventListener('error', () => reject(new Error('Failed to load Razorpay SDK')));
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(window.Razorpay);
+    script.onerror = () => reject(new Error('Failed to load Razorpay SDK'));
+    document.body.appendChild(script);
+  });
+
+const verifyRazorpaySignatureOnBackend = async (paymentResponse, extraData = {}) => {
+  const res = await fetch(`${API_BASE_URL}/api/payments/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      razorpay_order_id: paymentResponse.razorpay_order_id,
+      razorpay_payment_id: paymentResponse.razorpay_payment_id,
+      razorpay_signature: paymentResponse.razorpay_signature,
+      ...extraData,
+    }),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.verified) {
+    throw new Error(data.error || 'Payment verification failed');
+  }
+  return data;
+};
 
 
 // --- CUSTOM ANIMATED BIKE ICON FOR LEAFLET MAP ---
@@ -46,6 +111,96 @@ function MapUpdater({ center }) {
   }, [center, map]);
   return null;
 }
+
+const ALL_FOOD_DISHES = [
+  dish1, dish2, dish3, dish4, dish5,
+  dish6, dish7, dish8, dish9, dish10, dish11,dish12
+];
+
+const CATEGORY_5_GALLERY = {
+  FOOD: ALL_FOOD_DISHES,
+  GROCERY: [grocery1, grocery2, grocery3, grocery4, grocery5],
+  'Sweets & Snacks': [sweet1, sweet2, sweet3, sweet4, sweet5],
+};
+
+function getCategory5Images(categoryText, fallbackCategoryText = '', shopSeed = 0) {
+  const combined = `${categoryText || ''} ${fallbackCategoryText || ''}`.toUpperCase();
+  let sourceList = CATEGORY_5_GALLERY.FOOD;
+
+  if (combined.includes('GROCERY')) {
+    sourceList = CATEGORY_5_GALLERY.GROCERY;
+  } else if (combined.includes('SWEET') || combined.includes('SNACK')) {
+    sourceList = CATEGORY_5_GALLERY['Sweets & Snacks'];
+  }
+
+  const seedStr = String(shopSeed || '');
+  let hash = 0;
+  for (let i = 0; i < seedStr.length; i++) {
+    hash = (hash * 31 + seedStr.charCodeAt(i)) >>> 0;
+  }
+
+  const offset = sourceList.length > 0 ? hash % sourceList.length : 0;
+  return [...sourceList.slice(offset), ...sourceList.slice(0, offset)];
+}
+
+function ShopCardMediaStrip({ shop, selectedCategory }) {
+  const images = getCategory5Images(shop?.category, selectedCategory, shop?.id ?? shop?.name);
+  const [activeIdx, setActiveIdx] = React.useState(0);
+  const stripRef = React.useRef(null);
+  const slideRefs = React.useRef([]);
+
+  React.useEffect(() => {
+    setActiveIdx(0);
+    if (stripRef.current) {
+      stripRef.current.scrollTo({ left: 0, behavior: 'smooth' });
+    }
+  }, [shop?.id, selectedCategory]);
+
+  React.useEffect(() => {
+    if (!images || images.length <= 1) return;
+    const timer = setInterval(() => {
+      setActiveIdx((prev) => {
+        const next = (prev + 1) % images.length;
+        const el = slideRefs.current[next];
+        if (el && stripRef.current) {
+          el.scrollIntoView({
+            behavior: 'smooth',
+            block: 'nearest',
+            inline: 'center',
+          });
+        }
+        return next;
+      });
+    }, 2000);
+
+    return () => clearInterval(timer);
+  }, [images.length]);
+
+  return (
+    <div
+      ref={stripRef}
+      onClick={(e) => e.stopPropagation()}
+      className="w-full min-w-0 max-w-full flex overflow-x-auto snap-x snap-mandatory scroll-smooth [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
+    >
+      {images.map((imgSrc, idx) => (
+        <div
+          key={idx}
+          ref={(el) => {
+            slideRefs.current[idx] = el;
+          }}
+          className="relative w-full h-36 shrink-0 snap-center overflow-hidden bg-slate-900"
+        >
+          <img
+            src={imgSrc}
+            alt={`Dish ${idx + 1}`}
+            className="w-full h-full object-cover transition-transform duration-500"
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 
 function ShopBannerSlider({ selectedShop }) {
   const [imageError, setImageError] = React.useState(false);
@@ -160,52 +315,119 @@ export default function CustomerApp() {
   const [useWalletBalance, setUseWalletBalance] = useState(false); 
 
   const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
+ const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
 
-  // ✅ Native Push Notifications Registration
-  // ✅ Native Push Notifications Registration (Safe for Web & Mobile)
+  // 👇 పాత registerNativePush బ్లాక్ తీసివేసి, సరిగ్గా ఇక్కడ పేస్ట్ చేయండి
   useEffect(() => {
     const userMob = phone || localStorage.getItem('userMobile');
     if (!userMob) return;
+    if (typeof Capacitor === 'undefined' || !Capacitor.isNativePlatform()) return;
 
-    const registerNativePush = async () => {
-  try {
-    // 🌟 వెబ్ బ్రౌజర్ అయితే వెంటనే బయటికి వచ్చేయడానికి
-    if (typeof Capacitor === 'undefined' || !Capacitor.isNativePlatform()) {
-      console.log("Running on Web Browser. PushNotifications plugin skipped.");
-      return;
-    }
+    let regListener;
+    let isCancelled = false;
 
-    let permResult = await PushNotifications.checkPermissions();
-    if (permResult.receive === 'prompt') {
-      permResult = await PushNotifications.requestPermissions();
-    }
-    
-    if (permResult.receive === 'granted') {
-      await PushNotifications.register();
-      
-      PushNotifications.addListener('registration', async (token) => {
-        console.log('Native Push Registration Token:', token.value);
-        if (userMob && token.value) {
+    const initPush = async () => {
+      try {
+        const permResult = await PushNotifications.checkPermissions();
+        if (permResult.receive !== 'granted' || isCancelled) return;
+
+        regListener = await PushNotifications.addListener('registration', async (token) => {
+          if (!userMob || !token?.value || isCancelled) return;
+          const lastSynced = localStorage.getItem(`foodiee_last_fcm_${userMob}`);
+          if (lastSynced === token.value) return;
+
           await fetch(`${API_BASE_URL}/api/customers/update-fcm-token`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ mobile: userMob, fcmToken: token.value })
           });
-          console.log("FCM Token successfully synced to database!");
-        }
-      });
-    }
-  } catch (error) {
-    console.log("Push notifications not supported in this environment:", error);
-  }
-};
+          localStorage.setItem(`foodiee_last_fcm_${userMob}`, token.value);
+        });
 
-    registerNativePush();
+        await PushNotifications.register();
+      } catch (err) {
+        console.log('Push setup error:', err);
+      }
+    };
+
+    initPush();
+
+    return () => {
+      isCancelled = true;
+      if (regListener && typeof regListener.remove === 'function') {
+        regListener.remove();
+      }
+    };
   }, [phone, isLoggedIn]);
+
   const [activeTab, setActiveTab] = useState('home');
+
+  // 👇 సరిగ్గా ఇక్కడ (activeTab తర్వాత, selectedCategory కి ముందు) పేస్ట్ చేయండి
+  useEffect(() => {
+    if (typeof Capacitor === 'undefined' || !Capacitor.isNativePlatform()) return;
+
+    let receivedSub;
+    let actionSub;
+
+    const setupListenersAndChannel = async () => {
+      try {
+        await LocalNotifications.createChannel({
+          id: 'foodiee_default_channel',
+          name: 'Foodiee Alerts',
+          description: 'Order status, chat, and offer notifications',
+          importance: 5,
+          visibility: 1,
+        });
+
+        receivedSub = await PushNotifications.addListener(
+          'pushNotificationReceived',
+          async (notification) => {
+            const title = notification.title || 'Foodiee Notification';
+            const body = notification.body || 'You have a new update';
+            const imgUrl = notification.image || notification.data?.imageUrl || '';
+
+            toast.success(`🔔 ${title}: ${body}`);
+
+            await LocalNotifications.schedule({
+              notifications: [
+                {
+                  id: Math.floor(Math.random() * 1000000),
+                  title,
+                  body,
+                  channelId: 'foodiee_default_channel',
+                  largeIcon: imgUrl || undefined,
+                  attachments: imgUrl ? [{ id: 'img1', url: imgUrl }] : undefined,
+                  schedule: { at: new Date(Date.now() + 200) },
+                },
+              ],
+            });
+          }
+        );
+
+        actionSub = await PushNotifications.addListener(
+          'pushNotificationActionPerformed',
+          (event) => {
+            const data = event.notification?.data || {};
+            if (data.orderId) {
+              setActiveTab('history');
+            }
+          }
+        );
+      } catch (e) {
+        console.log('Channel / Push listener error:', e);
+      }
+    };
+
+    setupListenersAndChannel();
+
+    return () => {
+      receivedSub?.remove();
+      actionSub?.remove();
+    };
+  }, []);
+
   const [selectedCategory, setSelectedCategory] = useState(null);
   const [selectedShop, setSelectedShop] = useState(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -270,51 +492,75 @@ export default function CustomerApp() {
       localStorage.setItem(`foodiee_saved_scratch_cards_${userMob}`, JSON.stringify(scratchCards));
     }
   }, [scratchCards]);
-  // ✅ మొబైల్ నంబర్ ఆధారంగా డేటాబేస్ నుండి వాలెట్ మరియు ట్రాన్సాక్షన్ సింక్ చేయడం
-  const fetchWalletFromDatabase = async () => {
-    const userMob = phone || localStorage.getItem('userMobile');
-    if (!userMob) return;
+const fetchWalletFromDatabase = async (overrideMobile = '') => {
+  const rawMob = overrideMobile || phone || localStorage.getItem('userMobile') || '';
+  const userMob = String(rawMob).replace(/\D/g, '').slice(-10);
+  if (!/^\d{10}$/.test(userMob)) {
+    setWalletBalance(0);
+    setPaymentHistory([]);
+    return;
+  }
 
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/wallet/${userMob}`);
-      if (response.ok) {
-        const data = await response.json();
-        setWalletBalance(data.walletBalance || 0.0);
-        
-        if (data.transactions && Array.isArray(data.transactions)) {
-          const formattedTxns = data.transactions.map((t, idx) => ({
-            id: "TXN_" + (idx + 100),
-            type: t.includes('Added') || t.includes('Credit') ? 'CREDIT' : 'DEBIT',
-            method: t,
-            amount: 0,
-            date: new Date().toLocaleString(),
-            status: 'Success'
-          }));
-          setPaymentHistory(formattedTxns);
-        }
-        localStorage.setItem(`foodiee_wallet_balance_${userMob}`, data.walletBalance);
+  const cachedBal = parseFloat(localStorage.getItem(`foodiee_wallet_balance_${userMob}`) || '0');
+  setWalletBalance(Number.isFinite(cachedBal) ? cachedBal : 0);
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/wallet/${userMob}`, {
+      cache: 'no-store',
+    });
+    if (response.ok) {
+      const data = await response.json();
+      const dbBal = Number(data.walletBalance ?? data.wallet_balance ?? 0);
+      const safeBal = Number.isFinite(dbBal) ? dbBal : 0;
+
+      setWalletBalance(safeBal);
+      localStorage.setItem(`foodiee_wallet_balance_${userMob}`, String(safeBal));
+
+      if (Array.isArray(data.transactions)) {
+        const formattedTxns = data.transactions.map((t, idx) => ({
+          id: `TXN_${userMob}_${idx + 100}`,
+          type:
+            String(t).toLowerCase().includes('debit') ||
+            String(t).toLowerCase().includes('deduct')
+              ? 'DEBIT'
+              : 'CREDIT',
+          method: String(t),
+          amount: 0,
+          date: '',
+          status: 'Success',
+        }));
+        setPaymentHistory(formattedTxns);
+        localStorage.setItem(
+          `foodiee_payment_history_${userMob}`,
+          JSON.stringify(formattedTxns)
+        );
       }
-    } catch (err) {
-      console.error("Failed to fetch wallet data from database", err);
     }
-  };
+  } catch (err) {
+    console.error('Failed to fetch wallet data from database', err);
+  }
+};
 
-  useEffect(() => {
-    fetchWalletFromDatabase();
-  }, [phone, isLoggedIn]);
-
-  const [walletBalance, setWalletBalance] = useState(() => {
-    const userMob = localStorage.getItem('userMobile');
+const [walletBalance, setWalletBalance] = useState(() => {
+    const userMob = (localStorage.getItem('userMobile') || '').replace(/\D/g, '').slice(-10);
+    if (!/^\d{10}$/.test(userMob)) return 0.00;
     const saved = localStorage.getItem(`foodiee_wallet_balance_${userMob}`);
-    return saved !== null ? parseFloat(saved) : 0.00;
+    const parsed = saved !== null ? parseFloat(saved) : 0.00;
+    return Number.isFinite(parsed) ? parsed : 0.00;
   });
 
   useEffect(() => {
-    const userMob = localStorage.getItem('userMobile');
-    if (userMob) {
-      localStorage.setItem(`foodiee_wallet_balance_${userMob}`, walletBalance);
+    if (!isLoggedIn) return;
+    fetchWalletFromDatabase();
+  }, [phone, isLoggedIn, activeTab]);
+
+  useEffect(() => {
+    const userMob = (phone || localStorage.getItem('userMobile') || '').replace(/\D/g, '').slice(-10);
+    if (/^\d{10}$/.test(userMob)) {
+      const safeBal = Number.isFinite(Number(walletBalance)) ? Number(walletBalance) : 0.00;
+      localStorage.setItem(`foodiee_wallet_balance_${userMob}`, String(safeBal));
     }
-  }, [walletBalance]);
+  }, [walletBalance, phone]);
 
  const [paymentHistory, setPaymentHistory] = useState(() => {
     const userMob = localStorage.getItem('userMobile');
@@ -322,66 +568,111 @@ export default function CustomerApp() {
     return saved !== null ? JSON.parse(saved) : [];
   });
 
-  useEffect(() => {
+ useEffect(() => {
     const userMob = localStorage.getItem('userMobile');
     if (userMob) {
       localStorage.setItem(`foodiee_payment_history_${userMob}`, JSON.stringify(paymentHistory));
     }
   }, [paymentHistory]);
 
+  // 👇 సరిగ్గా ఇక్కడ (paymentHistory useEffect తర్వాత, fetchActivePromos useEffect కి ముందు) పేస్ట్ చేయండి
   useEffect(() => {
-    const requestCapacitorNotifications = async () => {
-      try {
-        const permStatus = await LocalNotifications.requestPermissions();
-        if (permStatus.display === 'granted') {
-          console.log('Capacitor Notification permission granted!');
-        }
-      } catch (e) {
-        console.log('Not running in Capacitor native environment or error:', e);
-      }
-    };
-    requestCapacitorNotifications();
-  }, []);
+    let isMounted = true;
 
-  // Request device permissions (Location & Camera)
- useEffect(() => {
-    const requestDevicePermissions = async () => {
-      if (navigator.geolocation) {
-        navigator.geolocation.getCurrentPosition(
-          (position) => {
+    const askPermissionsOneByOne = async () => {
+      // UI పూర్తిగా లోడ్ అవ్వడానికి 1 సెకను ఆగండి
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      if (!isMounted) return;
+
+      // 1️⃣ FIRST: Location Permission అడగడం & యూజర్ Allow/Deny నొక్కే వరకు వేచి చూడటం
+     // 1️⃣ FIRST: Native Location Permission (Precise/Approximate) + GPS Turn-On Popup
+try {
+  if (typeof Capacitor !== 'undefined' && Capacitor.isNativePlatform()) {
+    const locPerm = await Geolocation.checkPermissions();
+    if (locPerm.location === 'prompt' || locPerm.location === 'prompt-with-rationale') {
+      await Geolocation.requestPermissions();
+    }
+
+    // ఇదే call ఫోన్‌లో Location/GPS ఆఫ్‌లో ఉంటే "Turn on Location Accuracy" Google Play popup చూపిస్తుంది
+    const pos = await Geolocation.getCurrentPosition({
+      enableHighAccuracy: true,
+      timeout: 15000,
+      maximumAge: 0,
+    });
+
+    if (isMounted && pos?.coords) {
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      setAddress((prev) => ({
+        ...prev,
+        latitude: lat,
+        longitude: lng,
+        street: prev.street ? prev.street : `Live GPS (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+      }));
+      setNewAddressInput((prev) => ({
+        ...prev,
+        latitude: lat,
+        longitude: lng,
+      }));
+    }
+  } else if (navigator.geolocation) {
+    await new Promise((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          if (isMounted) {
             const lat = position.coords.latitude;
             const lng = position.coords.longitude;
-            
-            // 🌟 లైవ్ జీపీఎస్ కోఆర్డినేట్లను అడ్రస్ స్టేట్స్‌లో అప్‌డేట్ చేయడం
-            setAddress(prev => ({
+            setAddress((prev) => ({
               ...prev,
               latitude: lat,
               longitude: lng,
-              street: prev.street ? prev.street : `Live GPS (${lat.toFixed(4)}, ${lng.toFixed(4)})`
+              street: prev.street ? prev.street : `Live GPS (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
             }));
-            
-            setNewAddressInput(prev => ({
-              ...prev,
-              latitude: lat,
-              longitude: lng
-            }));
+          }
+          resolve();
+        },
+        () => resolve(),
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+      );
+    });
+  }
+} catch (locErr) {
+  console.log('Location permission / GPS error:', locErr);
+}
 
-            console.log("Location granted:", lat, lng);
-          },
-          (error) => { console.log("Location error:", error.message); },
-          { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
-        );
-      }
+      // 2️⃣ NEXT: Location పూర్తయ్యాక 800ms ఆగి Notification Permission అడగడం
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      if (!isMounted) return;
+
       try {
-        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-          const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-          stream.getTracks().forEach(track => track.stop());
+        if (typeof Capacitor !== 'undefined' && Capacitor.isNativePlatform()) {
+          const pushPerm = await PushNotifications.checkPermissions();
+          if (pushPerm.receive === 'prompt') {
+            const req = await PushNotifications.requestPermissions();
+            if (req.receive === 'granted') {
+              await PushNotifications.register();
+            }
+          } else if (pushPerm.receive === 'granted') {
+            await PushNotifications.register();
+          }
+
+          const localPerm = await LocalNotifications.checkPermissions();
+          if (localPerm.display === 'prompt') {
+            await LocalNotifications.requestPermissions();
+          }
+        } else if ('Notification' in window && Notification.permission === 'default') {
+          await Notification.requestPermission();
         }
       } catch (err) {
-        console.log("Camera error:", err.message);
+        console.log('Notification permission error:', err);
       }
     };
-    requestDevicePermissions();
+
+    askPermissionsOneByOne();
+
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -427,11 +718,14 @@ export default function CustomerApp() {
     const userMob = phone || localStorage.getItem('userMobile');
     if (!userMob) return;
 
-    const stompClient = new Client({
-      webSocketFactory: () => new SockJS(`${API_BASE_URL}/ws-foodiee`),
-      reconnectDelay: 5000,
-      heartbeatIncoming: 4000,
-      heartbeatOutgoing: 4000,
+   const stompClient = new Client({
+  webSocketFactory: () =>
+    new SockJS(`${API_BASE_URL}/ws-foodiee`, null, {
+      transports: ['websocket']
+    }),
+  reconnectDelay: 5000,
+  heartbeatIncoming: 4000,
+  heartbeatOutgoing: 4000,
       onConnect: () => {
         stompClient.subscribe(`/topic/chat/${userMob}`, (message) => {
           const incoming = JSON.parse(message.body);
@@ -519,7 +813,7 @@ export default function CustomerApp() {
     };
 
     fetchOrdersLive();
-    const interval = setInterval(fetchOrdersLive, 2000);
+    const interval = setInterval(fetchOrdersLive, 6000);
     return () => clearInterval(interval);
   }, [phone, activeTrackingOrder?.id]);
 
@@ -536,10 +830,25 @@ export default function CustomerApp() {
           setBackendFoodItems(foodData);
         }
 
-        if (shopRes.ok) {
-          const shopData = await shopRes.json();
-          setAllShops(shopData);
-        }
+       if (shopRes.ok) {
+  const shopData = await shopRes.json();
+  const shopsList = Array.isArray(shopData) ? shopData : [];
+  setAllShops(shopsList);
+
+  setSelectedShop(prev => {
+    if (!prev) return prev;
+    const latestMatch = shopsList.find(s => String(s.id) === String(prev.id));
+    if (!latestMatch) return prev;
+    const latestOpen = latestMatch.shopOpen === true || latestMatch.isOpen === true || latestMatch.shop_open === true || latestMatch.status === 'Open & Accepting Orders';
+    return {
+      ...prev,
+      name: latestMatch.shopName || latestMatch.name || prev.name,
+      address: latestMatch.address || prev.address,
+      category: latestMatch.category || prev.category,
+      shopOpen: latestOpen
+    };
+  });
+}
 
         const userMob = phone || localStorage.getItem('userMobile');
         if (userMob && userMob.length === 10) {
@@ -570,7 +879,7 @@ export default function CustomerApp() {
     fetchInitialData();
 
     // ✅ ప్రతి 3 సెకన్లకు ఒకసారి షాప్స్ మరియు ఐటెమ్స్ స్టేటస్ ఆటోమేటిక్‌గా సింక్ అవుతుంది
-    const liveSyncInterval = setInterval(fetchInitialData, 3000);
+    const liveSyncInterval = setInterval(fetchInitialData, 6000);
     return () => clearInterval(liveSyncInterval);
   }, [phone]);
   useEffect(() => {
@@ -1104,7 +1413,21 @@ const detectLiveGpsLocation = () => {
   const [discount, setDiscount] = useState(0);
 
   const [isPaymentScreen, setIsPaymentScreen] = useState(false);
+  const [isPlacingOrder, setIsPlacingOrder] = useState(false);
+  const [selectedPayOption, setSelectedPayOption] = useState('razorpay');
+  const [expandedPaySection, setExpandedPaySection] = useState('upi');
+  const [upiIdInput, setUpiIdInput] = useState('');
+  const [receiptModalOrder, setReceiptModalOrder] = useState(null);
   const [successReceipt, setSuccessReceipt] = useState(null);
+  useEffect(() => {
+    if (!receiptModalOrder) return;
+
+    const autoCloseTimer = setTimeout(() => {
+      setReceiptModalOrder(null);
+    }, 5000); // ⏱️ 6 seconds తర్వాత ఆటోమేటిక్‌గా close అవుతుంది
+
+    return () => clearTimeout(autoCloseTimer);
+  }, [receiptModalOrder]);
 
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -1149,6 +1472,8 @@ const detectLiveGpsLocation = () => {
 
   const walletDeduction = useWalletBalance ? Math.min(Number(walletBalance || 0), rawTotalAmount) : 0;
   const totalAmount = Math.max(0, rawTotalAmount - walletDeduction);
+  const remainingPayable = Number(totalAmount || 0);
+  const formattedRemainingPayable = remainingPayable.toFixed(2);
 
   const splitAmount = (totalAmount / Math.max(1, splitPeople)).toFixed(2);
 
@@ -1197,24 +1522,177 @@ const detectLiveGpsLocation = () => {
       toast.error('❌ నెట్‌వర్క్ ఎర్రర్ ఏర్పడింది');
     }
   };
+  const paymentConfirmedRef = useRef(false);
+const activePollingRef = useRef(null);
+const triggerGatewayWithAutoConfirm = async (uiChannel, methodLabel) => {
+  if (isPlacingOrder) return;
 
-  const processOrderCompletion = async (methodName) => {
-    const orderItemsDesc = cart.map(i => `${i.qty}x ${i.name}`).join(', ');
-    const timestamp = new Date().toLocaleString();
-    const txnId = "ORD_TXN_" + Math.floor(100000 + Math.random() * 900000);
+  const amtRupees = Number(totalAmount || 0);
+  if (amtRupees <= 0) {
+    await processOrderCompletion('foodiee Wallet');
+    return;
+  }
 
-    const currentCustomerName = address.name || localStorage.getItem('userName') || name || 'Customer';
+  const amountPaise = Math.round(amtRupees * 100);
+  if (amountPaise < 100) {
+    toast.error('❌ Minimum payment amount is ₹1.00 (100 paise)');
+    return;
+  }
 
-   const newOrderPayload = {
+  const loadingToast = toast.loading('⏳ Creating payment order...');
+  let orderData;
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/payments/create-order`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        amount: amountPaise,
+        amountPaise,
+        currency: 'INR',
+        channel: uiChannel,
+        receipt: `foodiee_${Date.now()}`,
+      }),
+    });
+    orderData = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(orderData.error || 'Order creation failed');
+    }
+  } catch (err) {
+    toast.dismiss(loadingToast);
+    toast.error(`❌ ${err.message}`);
+    return;
+  }
+  toast.dismiss(loadingToast);
+
+  const createdOrderId = orderData.order_id || orderData.orderId;
+  const keyToUse = orderData.keyId || RAZORPAY_KEY_ID;
+
+  if (!createdOrderId || !keyToUse) {
+    toast.error('❌ Missing Razorpay order_id or VITE_RAZORPAY_KEY_ID');
+    return;
+  }
+
+  try {
+    const RazorpayConstructor = await loadRazorpayCheckoutScript();
+    const isLocalHttp =
+      typeof window !== 'undefined' &&
+      window.location.hostname === 'localhost' &&
+      window.location.protocol === 'http:';
+
+    const options = {
+      key: keyToUse,
+      amount: orderData.amount ?? amountPaise,
+      currency: orderData.currency || 'INR',
+      order_id: createdOrderId,
+      name: 'Foodiee Delivery App',
+      description: `${methodLabel} - ${selectedShop?.name || 'Foodiee Store'}`,
+      ...(isLocalHttp
+        ? { image: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Foodiee' }
+        : { image: logo }),
+      prefill: {
+        name: address.name || localStorage.getItem('userName') || 'Customer',
+        contact: address.mobile || phone || localStorage.getItem('userMobile') || '',
+      },
+      theme: { color: '#fc8019' },
+      handler: async function (response) {
+        try {
+          const verified = await verifyRazorpaySignatureOnBackend(response, {
+            purpose: 'ORDER',
+            amount: amtRupees,
+          });
+          await processOrderCompletion(
+            methodLabel,
+            verified.transactionId || response.razorpay_payment_id
+          );
+        } catch (verifyErr) {
+          toast.error(`❌ ${verifyErr.message}`);
+        }
+      },
+      modal: {
+        ondismiss: function () {
+          toast.error('Payment cancelled');
+        },
+      },
+    };
+
+    if (uiChannel === 'phonepe' || uiChannel === 'gpay') {
+      options.method = {
+        upi: true,
+        card: false,
+        netbanking: false,
+        wallet: false,
+        paylater: false,
+      };
+      options.config = {
+        display: {
+          blocks: {
+            upi_only: {
+              name: uiChannel === 'phonepe' ? 'Pay with PhonePe (UPI)' : 'Pay with Google Pay (UPI)',
+              instruments: [
+                {
+                  method: 'upi',
+                  apps: uiChannel === 'phonepe' ? ['phonepe'] : ['google_pay'],
+                },
+              ],
+            },
+          },
+          sequence: ['block.upi_only'],
+          preferences: { show_default_blocks: false },
+        },
+      };
+    }
+
+    const rzp = new RazorpayConstructor(options);
+    rzp.on('payment.failed', function (resp) {
+      toast.error(`❌ Payment failed: ${resp.error?.description || 'Please try again'}`);
+    });
+    rzp.open();
+  } catch (err) {
+    toast.error(`❌ ${err.message || 'Unable to open Razorpay checkout'}`);
+  }
+};
+
+
+const processOrderCompletion = async (methodName, customTxnId = '') => {
+  if (isPlacingOrder) return; // 🔒 డబుల్ క్లిక్ వల్ల మల్టిపుల్ ఆర్డర్లు పడకుండా లాక్
+
+  if (!cart || cart.length === 0) {
+    toast.error('❌ కార్ట్ ఖాళీగా ఉంది!');
+    return;
+  }
+
+  setIsPlacingOrder(true);
+  const loadingToast = toast.loading('⏳ ఆర్డర్ ప్లేస్ అవుతోంది...');
+
+  const orderItemsDesc = cart.map(i => `${i.qty}x ${i.name}`).join(', ');
+  const timestamp = new Date().toLocaleString();
+  const txnId = (customTxnId && String(customTxnId).trim())
+    ? String(customTxnId).trim()
+    : (methodName.toLowerCase().includes('cod')
+        ? 'COD_NO_ONLINE_TXN'
+        : "ORD_TXN_" + Math.floor(100000 + Math.random() * 900000));
+
+  const userMob = address.mobile || phone || localStorage.getItem('userMobile');
+  const currentCustomerName = address.name || localStorage.getItem('userName') || name || 'Customer';
+
+  const usedWalletAmt = useWalletBalance ? Math.min(Number(walletBalance || 0), Number(rawTotalAmount || 0)) : 0;
+  const remainingAmt = Math.max(0, Number(rawTotalAmount || 0) - usedWalletAmt);
+  const finalPaymentMethod = usedWalletAmt > 0 && !methodName.includes('Wallet')
+    ? `Wallet (₹${usedWalletAmt.toFixed(2)}) + ${methodName}`
+    : methodName;
+
+  const newOrderPayload = {
     customerName: currentCustomerName,
-    customerMobile: address.mobile || phone || localStorage.getItem('userMobile'),
+    customerMobile: userMob,
     deliveryAddress: `${address.houseNo ? address.houseNo + ', ' : ''}${address.street}, ${address.landmark ? 'Near ' + address.landmark + ', ' : ''}${address.district}, ${address.state} - ${address.pincode}`,
     shopName: selectedShop ? selectedShop.name : 'Local Store',
     shopId: selectedShop ? selectedShop.id : 1,
     items: orderItemsDesc,
-    totalAmount: totalAmount,
+    totalAmount: Number(rawTotalAmount || 0),
     deliveryFee: deliveryFee,
-    paymentMethod: methodName,
+    paymentMethod: finalPaymentMethod,
+    paymentStatus: methodName.toLowerCase().includes('cod') && remainingAmt > 0 ? 'PENDING_COD' : 'PAID',
+    transactionId: txnId,
     status: 'Pending Approval',
     shopLat: selectedShop?.lat || 18.5793,
     shopLng: selectedShop?.lng || 84.4452,
@@ -1223,104 +1701,119 @@ const detectLiveGpsLocation = () => {
     orderTime: new Date().toISOString()
   };
 
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/orders/place`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(newOrderPayload),
-      });
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/orders/place`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(newOrderPayload),
+    });
 
-      if (response.status === 400) {
-        toast.error('❌ ఈ ప్రోమో కోడ్ మీరు ఇప్పటికే ఒకసారి వాడుకున్నారు!');
-        return;
+    toast.dismiss(loadingToast);
+
+    if (response.status === 400) {
+      toast.error('❌ ఈ ప్రోమో కోడ్ మీరు ఇప్పటికే ఒకసారి వాడుకున్నారు!');
+      return;
+    }
+
+    if (response.ok) {
+      const savedOrder = await response.json();
+
+      if (discount > 0 && promoCode) {
+        const usedPromos = JSON.parse(localStorage.getItem(`foodiee_used_promos_${userMob}`) || '[]');
+        if (!usedPromos.includes(promoCode.toUpperCase())) {
+          usedPromos.push(promoCode.toUpperCase());
+          localStorage.setItem(`foodiee_used_promos_${userMob}`, JSON.stringify(usedPromos));
+        }
       }
 
-      if (response.ok) {
-        const savedOrder = await response.json();
-
-        if (discount > 0 && promoCode) {
-          const userMob = address.mobile || phone || localStorage.getItem('userMobile');
-          const usedPromos = JSON.parse(localStorage.getItem(`foodiee_used_promos_${userMob}`) || '[]');
-          if (!usedPromos.includes(promoCode.toUpperCase())) {
-            usedPromos.push(promoCode.toUpperCase());
-            localStorage.setItem(`foodiee_used_promos_${userMob}`, JSON.stringify(usedPromos));
-          }
-        }
-
-        if (methodName.includes('Wallet')) {
-          const debitPayload = {
-            transactionId: txnId,
-            customerMobile: address.mobile || phone || localStorage.getItem('userMobile'),
-            totalAmount: totalAmount,
-            paymentMethod: 'Wallet Deduction',
-            paymentStatus: 'SUCCESS',
-            shopId: selectedShop ? selectedShop.id : 1
-          };
-
-          await fetch(`${API_BASE_URL}/api/payments/process`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(debitPayload),
-          });
-
-          setWalletBalance(prev => prev - totalAmount);
-          setPaymentHistory(prev => [{
-            id: txnId,
-            type: 'DEBIT',
-            method: `Order Payment (${savedOrder.shopName || selectedShop?.name || 'Store'})`,
-            amount: totalAmount,
-            date: timestamp,
-            status: 'Success'
-          }, ...prev]);
-        } 
-        else {
-          setPaymentHistory(prev => [{
-            id: txnId,
-            type: 'DEBIT',
-            method: `${methodName} (${savedOrder.shopName || selectedShop?.name || 'Store'})`,
-            amount: totalAmount,
-            date: timestamp,
-            status: 'Success'
-          }, ...prev]);
-        }
-
-        const formattedOrder = {
-          id: savedOrder.orderId || savedOrder.id || '#ORD-' + Math.floor(1000 + Math.random() * 9000),
-          type: selectedCategory || 'Food',
-          shop: savedOrder.shopName || (selectedShop ? selectedShop.name : 'Store'),
-          items: savedOrder.items || newOrderPayload.items,
-          qtotal: savedOrder.totalAmount || totalAmount,
-          date: timestamp,
-          customerName: currentCustomerName,
-          mobile: address.mobile || phone,
-          deliveryAddress: newOrderPayload.deliveryAddress,
-          paymentMethod: methodName,
-          status: savedOrder.status || 'Pending Approval',
-          deliveryOtp: savedOrder.deliveryOtp || savedOrder.delivery_otp || null,
-          rating: null
+      if (usedWalletAmt > 0) {
+        const debitPayload = {
+          transactionId: `${txnId}_W`,
+          customerMobile: userMob,
+          totalAmount: usedWalletAmt,
+          paymentMethod: 'Wallet Deduction',
+          paymentStatus: 'SUCCESS',
+          shopId: selectedShop ? selectedShop.id : 1
         };
 
-        setBackendOrders(prev => [formattedOrder, ...prev]);
-        setSuccessReceipt(formattedOrder);
-        setIsPaymentScreen(false);
-        setSelectedCategory(null);
-        setSelectedShop(null);
-        setCart([]);
-        setDiscount(0);
-        setPromoCode('');
-        setRiderTip(0);
-        
-        triggerScratchCard(totalAmount, savedOrder.orderId || savedOrder.id);
+        await fetch(`${API_BASE_URL}/api/payments/process`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(debitPayload),
+        });
 
-        toast.success('🎉 Order Placed & Saved to History Successfully!');
-      } else {
-        toast.error('❌ Failed to place order in backend server.');
+        setWalletBalance(prev => Math.max(0, Number(prev || 0) - usedWalletAmt));
+        setPaymentHistory(prev => [{
+          id: `${txnId}_W`,
+          type: 'DEBIT',
+          method: `Wallet Deduction (${savedOrder.shopName || selectedShop?.name || 'Store'})`,
+          amount: usedWalletAmt,
+          date: timestamp,
+          status: 'Success'
+        }, ...prev]);
       }
-    } catch (error) {
-      console.error("Order error:", error);
-      toast.error('❌ Server connection error.');
+
+      if (remainingAmt > 0 && !methodName.toLowerCase().includes('cod')) {
+        setPaymentHistory(prev => [{
+          id: txnId,
+          type: 'DEBIT',
+          method: `${methodName} (${savedOrder.shopName || selectedShop?.name || 'Store'})`,
+          amount: remainingAmt,
+          date: timestamp,
+          status: 'Success'
+        }, ...prev]);
+      }
+
+      const finalTxnId = savedOrder.transactionId || savedOrder.txnId || txnId;
+
+     const formattedOrder = {
+        id: savedOrder.id,
+        orderId: savedOrder.orderId || `#ORD-${savedOrder.id || Math.floor(1000 + Math.random() * 9000)}`,
+        transactionId: savedOrder.transactionId || savedOrder.txnId || txnId, // 👈 సరిగ్గా ఇక్కడ యాడ్ చేయండి
+        paymentStatus: savedOrder.paymentStatus || newOrderPayload.paymentStatus,
+        type: selectedCategory || 'Food',
+        shop: savedOrder.shopName || (selectedShop ? selectedShop.name : 'Store'),
+        shopName: savedOrder.shopName || (selectedShop ? selectedShop.name : 'Store'),
+        items: savedOrder.items || newOrderPayload.items,
+        totalAmount: savedOrder.totalAmount ?? Number(rawTotalAmount || 0),
+        walletUsed: usedWalletAmt,
+        paidOnlineOrCod: remainingAmt,
+        deliveryFee: deliveryFee,
+        date: timestamp,
+        customerName: currentCustomerName,
+        customerMobile: userMob,
+        deliveryAddress: newOrderPayload.deliveryAddress,
+        paymentMethod: finalPaymentMethod,
+        status: savedOrder.status || 'Pending Approval',
+        deliveryOtp: savedOrder.deliveryOtp || savedOrder.delivery_otp || null,
+        rating: null
+      };
+
+      setBackendOrders(prev => [formattedOrder, ...prev]);
+      setSuccessReceipt(formattedOrder);
+      setReceiptModalOrder(formattedOrder); // ✅ స్క్రీన్ మీద Receipt Modal ఓపెన్ అవుతుంది
+      setIsPaymentScreen(false);
+      setSelectedCategory(null);
+      setSelectedShop(null);
+      setCart([]);
+      setDiscount(0);
+      setPromoCode('');
+      setRiderTip(0);
+      setUseWalletBalance(false);
+
+      triggerScratchCard(Number(rawTotalAmount || 0), savedOrder.orderId || savedOrder.id);
+      toast.success(`✅ ఆర్డర్ విజయవంతంగా పూర్తయింది! Txn ID: ${finalTxnId}`);
+    } else {
+      toast.error('❌ Failed to place order in backend server.');
     }
-  };
+  } catch (error) {
+    toast.dismiss(loadingToast);
+    console.error("Order error:", error);
+    toast.error('❌ Server connection error.');
+  } finally {
+    setIsPlacingOrder(false); // 🔓 ఎప్పుడూ లాక్ రిలీజ్ అవుతుంది
+  }
+};
 
   const handlePayment = async (method) => {
     if (method.includes('Wallet') && walletBalance < totalAmount) {
@@ -1360,6 +1853,41 @@ const detectLiveGpsLocation = () => {
     setRatingModal(null);
     toast.success('⭐ Thank you for your feedback!');
   };
+  const downloadOrderReceipt = (orderObj) => {
+    if (!orderObj) return;
+    const receiptText = [
+      "==========================================",
+      "           FOODIEE ORDER RECEIPT          ",
+      "==========================================",
+      `Order ID      : ${orderObj.orderId || orderObj.id}`,
+      `Date & Time   : ${orderObj.date || new Date().toLocaleString()}`,
+      `Status        : ${orderObj.status || 'Pending Approval'}`,
+      "------------------------------------------",
+      `Shop Name     : ${orderObj.shopName || orderObj.shop || 'Store'}`,
+      `Customer      : ${orderObj.customerName || 'Customer'} (${orderObj.customerMobile || ''})`,
+      `Address       : ${orderObj.deliveryAddress || ''}`,
+      "------------------------------------------",
+      `Items         : ${orderObj.items || ''}`,
+      `Delivery Fee  : ₹${Number(orderObj.deliveryFee || 0).toFixed(2)}`,
+      orderObj.walletUsed > 0 ? `Wallet Used   : -₹${Number(orderObj.walletUsed).toFixed(2)}` : null,
+      `Payment Method: ${orderObj.paymentMethod || 'COD'}`,
+      `Total Paid    : ₹${Number(orderObj.totalAmount || 0).toFixed(2)}`,
+      "==========================================",
+      "       Thank you for ordering with Foodiee! ",
+      "=========================================="
+    ].filter(Boolean).join("\n");
+
+    const blob = new Blob([receiptText], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `Foodiee_Receipt_${(orderObj.orderId || orderObj.id || 'order').toString().replace(/[^a-zA-Z0-9_-]/g, '_')}.txt`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    toast.success('📄 Receipt downloaded successfully!');
+  };
 
   const toggleFavorite = (shop) => {
     if (favorites.some(f => f.id === shop.id)) {
@@ -1394,8 +1922,8 @@ const detectLiveGpsLocation = () => {
 
       if (!targetCat || targetCat === 'ALL') return true;
 
-      if (targetCat.includes('MEAT') || targetCat.includes('FISH')) {
-        return shopCat.includes('MEAT') || shopCat.includes('CHICKEN') || shopCat.includes('MUTTON') || shopCat.includes('FISH');
+      if (targetCat.includes('SWEET') || targetCat.includes('SNACK')) {
+        return shopCat.includes('SWEET') || shopCat.includes('SNACK') || (shop.shopName || shop.name || '').toUpperCase().includes('SWEET') || (shop.shopName || shop.name || '').toUpperCase().includes('SNACK');
       }
       if (targetCat.includes('GROCERY')) {
         return shopCat.includes('GROCERY') || shopCat.includes('STORE') || shopCat.includes('SUPERMARKET') || (shop.shopName || shop.name || '').toUpperCase().includes('GROCERY');
@@ -1677,6 +2205,82 @@ const detectLiveGpsLocation = () => {
                   * Save for Later (Close)
                 </button>
               </div>
+           </div>
+          </div>
+        )}
+
+        {receiptModalOrder && (
+          <div className="absolute inset-0 bg-black/85 backdrop-blur-md flex items-center justify-center z-50 p-4 animate-fadeIn">
+            <div className="bg-slate-900 border-2 border-emerald-500/60 w-full max-w-sm rounded-[32px] p-5 text-white space-y-3.5 shadow-2xl text-xs">
+              <div className="flex justify-between items-center border-b border-slate-800 pb-2.5">
+                <div>
+                  <span className="bg-emerald-500/20 text-emerald-400 text-[9px] font-black px-2.5 py-0.5 rounded-full uppercase">
+                    ✓ Order Confirmed
+                  </span>
+                  <h3 className="text-base font-black text-white mt-1">Order Receipt</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReceiptModalOrder(null)}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <XCircle size={20} />
+                </button>
+              </div>
+
+              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 space-y-1.5 font-mono text-[11px]">
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Order ID:</span>
+                  <span className="font-black text-amber-400">{receiptModalOrder.orderId || receiptModalOrder.id}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Shop:</span>
+                  <span className="font-bold text-white truncate max-w-[175px]">{receiptModalOrder.shopName || receiptModalOrder.shop}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Payment:</span>
+                  <span className="font-bold text-emerald-400">{receiptModalOrder.paymentMethod}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Status:</span>
+                  <span className="font-bold text-amber-300">{receiptModalOrder.status}</span>
+                </div>
+                <div className="flex justify-between">
+               <span className="text-slate-400">Txn ID:</span>
+               <span className="font-black text-emerald-400 truncate max-w-[180px]">
+                {receiptModalOrder.transactionId || 'N/A'}
+               </span>
+              </div>
+                <div className="border-t border-slate-800 pt-1.5 mt-1.5">
+                  <p className="text-slate-400 text-[10px]">Items:</p>
+                  <p className="text-white font-sans text-xs font-bold">{receiptModalOrder.items}</p>
+                </div>
+                <div className="border-t border-dashed border-slate-700 pt-2 mt-1.5 flex justify-between text-sm font-black">
+                  <span className="text-white">Total Paid:</span>
+                  <span className="text-emerald-400">₹{Number(receiptModalOrder.totalAmount || 0).toFixed(2)}</span>
+                </div>
+              </div>
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => downloadOrderReceipt(receiptModalOrder)}
+                  className="flex-1 bg-gradient-to-r from-emerald-500 to-teal-600 hover:opacity-95 text-slate-950 py-3 rounded-2xl font-black text-xs flex items-center justify-center gap-1.5 shadow-lg cursor-pointer"
+                >
+                  <Download size={14} /> Download Receipt
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReceiptModalOrder(null)}
+                  className="bg-slate-800 hover:bg-slate-700 text-white px-4 py-3 rounded-2xl font-bold text-xs cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+
+              <p className="text-[10px] text-slate-400 text-center pt-1">
+                ⏱️ ఈ రిసీప్ట్ కొన్ని సెకన్లలో ఆటోమేటిక్‌గా క్లోజ్ అవుతుంది.
+              </p>
             </div>
           </div>
         )}
@@ -2366,7 +2970,7 @@ const detectLiveGpsLocation = () => {
             {addAmountInput && parseFloat(addAmountInput) > 0 ? (
               <div className="bg-white p-4 rounded-3xl inline-block shadow-2xl mx-auto border-2 border-amber-500">
                 <img 
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=upi://pay?pa=nommali52@ybl&pn=FoodieeApp&am=${addAmountInput}&cu=INR`} 
+                  src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=upi://pay?pa=nbommali52@ybl&pn=FoodieeApp&am=${addAmountInput}&cu=INR`} 
                   alt="UPI QR Code" 
                   className="w-44 h-44 mx-auto rounded-xl"
                 />
@@ -2973,7 +3577,7 @@ const detectLiveGpsLocation = () => {
 
   <div className="pt-2 border-t border-dashed flex justify-between items-center text-xs font-black">
     <span>To Pay</span>
-    <span className="text-[#fc8019] text-sm">₹{totalAmount}</span>
+    <span className="text-[#fc8019] text-sm">₹{formattedRemainingPayable}</span>
   </div>
 </div>
                   </div>
@@ -3013,81 +3617,214 @@ const detectLiveGpsLocation = () => {
                     </div>
                   </div>
 
-                  <div className={`${darkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-gray-200'} p-3 rounded-2xl border shadow-sm space-y-2`}>
-                    <span className="text-[9px] font-extrabold text-gray-400 uppercase">Payment Method</span>
-                    {[
-                      { name: `foodiee Wallet`, icon: '💰' },
-                      { name: 'Razorpay Online', icon: '⚡' },
-                      { name: 'COD', icon: '💵' },
-                      { name: 'PhonePe UPI', icon: '📱' },
-                      { name: 'Google Pay (GPay)', icon: '🌐' }
-                    ].map((method, idx) => (
-                      <button 
-                        key={idx} 
-                        onClick={() => {
-                          const upiId = "nbommali52@ybl";
-                          const merchantName = "FoodieeApp";
-                          const finalAmount = totalAmount.toFixed(2);
+{/* 1. foodiee Wallet */}
+<div className={`${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-gray-200 text-slate-900'} p-3 rounded-2xl border shadow-sm space-y-2`}>
+  <span className="text-[9px] font-extrabold text-gray-400 uppercase block">1. Wallet</span>
 
-                          if (method.name === 'PhonePe UPI') {
-                            // 🌟 ఫోన్ పే రియల్ యాప్ ఇంటెంట్ లింక్
-                            const phonePeUrl = `phonepe://pay?pa=${upiId}&pn=${encodeURIComponent(merchantName)}&am=${finalAmount}&cu=INR`;
-                            window.location.href = phonePeUrl;
-                            
-                            // ఒకవేళ యాప్ ఓపెన్ కాకపోతే బ్యాక్‌ఎండ్ ఆర్డర్ ప్రాసెస్ జరగడానికి ఫాల్‌బ్యాక్
-                            setTimeout(() => {
-                              handlePayment('PhonePe UPI');
-                            }, 1500);
-                          } 
-                          else if (method.name === 'Google Pay (GPay)') {
-                            // 🌟 గూగుల్ పే రియల్ యాప్ ఇంటెంట్ లింక్ (UPI Intent Scheme)
-                            const gpayUrl = `tez://upi/pay?pa=${upiId}&pn=${encodeURIComponent(merchantName)}&am=${finalAmount}&cu=INR`;
-                            window.location.href = gpayUrl;
-                            
-                            setTimeout(() => {
-                              handlePayment('Google Pay');
-                            }, 1500);
-                          } 
-                          else {
-                            handlePayment(method.name);
-                          }
-                        }} 
-                        className={`w-full border p-2.5 rounded-xl text-xs font-bold flex justify-between items-center cursor-pointer transition ${darkMode ? 'bg-slate-700 border-slate-600 hover:bg-slate-600' : 'bg-gray-50 border-gray-200 hover:bg-gray-100'}`}
-                      >
-                        <span>{method.icon} {method.name}</span>
-                        <div className="flex items-center gap-1.5">
-                          {(method.name === 'PhonePe UPI' || method.name === 'Google Pay (GPay)') && (
-                            <span className="text-[9px] bg-emerald-500/20 text-emerald-400 px-2 py-0.5 rounded-md font-black">
-                              ₹{totalAmount.toFixed(2)}
-                            </span>
-                          )}
-                          <ChevronRight size={13} />
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                    {/* 👇 సరిగ్గా ఇక్కడ ఆ QR కోడ్ కంటెయినర్‌ను పేస్ట్ చేయండి */}
-                <div className={`${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-gray-200 text-gray-900'} p-4 rounded-2xl border shadow-sm space-y-3 text-center`}>
-  <span className="text-[10px] font-extrabold text-gray-400 uppercase tracking-wider block">Scan & Pay via PhonePe / GPay </span>
-  
-  <div className="bg-white p-3 rounded-2xl inline-block shadow-lg mx-auto border-2 border-amber-500">
-    <img 
-      src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(`upi://pay?pa=nbommali52@ybl&pn=FoodieeApp&am=${totalAmount.toFixed(2)}&cu=INR`)}`} 
-      alt="Payment QR Code" 
-      className="w-36 h-36 mx-auto rounded-lg"
-      onError={(e) => {
-        e.target.onerror = null;
-        e.target.src = `https://chart.googleapis.com/chart?chs=180x180&cht=qr&chl=${encodeURIComponent(`upi://pay?pa=nbommali52@ybl&pn=FoodieeApp&am=${totalAmount.toFixed(2)}&cu=INR`)}`;
-      }}
-    />
-    <div className="mt-2 space-y-1 bg-amber-50 p-2 rounded-xl border border-amber-200">
-      <p className="text-[10px] font-black text-slate-900">UPI ID: nbommali52@ybl</p>
-      <p className="text-sm font-black text-emerald-600 bg-emerald-50 py-1 px-2 rounded-lg border border-emerald-200">
-        Total Amount: ₹{totalAmount.toFixed(2)}
-      </p>
+  <div
+    onClick={() => {
+      setUseWalletBalance((prev) => !prev);
+      setSelectedPayOption('foodiee_wallet');
+    }}
+    className={`w-full border p-3 rounded-xl text-xs font-bold flex justify-between items-center cursor-pointer transition ${
+      useWalletBalance
+        ? 'bg-amber-500/15 border-amber-500 text-white'
+        : darkMode
+        ? 'bg-slate-700 border-slate-600 hover:bg-slate-600'
+        : 'bg-gray-50 border-gray-200 hover:bg-gray-100'
+    }`}
+  >
+    <span>💰 foodiee Wallet</span>
+
+    <div className="flex items-center gap-2">
+      <span className="text-[11px] font-black text-emerald-400">
+        Bal: ₹{Number(walletBalance || 0).toFixed(2)}
+      </span>
+      {useWalletBalance && walletDeduction > 0 && (
+        <span className="text-[10px] bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-md font-black">
+          -₹{walletDeduction.toFixed(2)}
+        </span>
+      )}
+      {Number(totalAmount || 0) === 0 && useWalletBalance && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            processOrderCompletion('foodiee Wallet');
+          }}
+          className="bg-[#fc8019] text-slate-950 px-2.5 py-1 rounded-lg text-[10px] font-black cursor-pointer"
+        >
+          Pay ₹0.00
+        </button>
+      )}
+      <input
+        type="checkbox"
+        checked={useWalletBalance}
+        onChange={(e) => {
+          e.stopPropagation();
+          setUseWalletBalance(e.target.checked);
+        }}
+        className="w-4 h-4 accent-[#fc8019] cursor-pointer rounded"
+      />
     </div>
   </div>
 </div>
+
+{/* 2. Razorpay + PhonePe + GPay (All Auto-Confirm via Order + Webhook + Polling) */}
+<div className={`${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-gray-200 text-slate-900'} p-3 rounded-2xl border shadow-sm space-y-2.5`}>
+  <div className="flex items-center justify-between">
+    <span className="text-[10px] font-extrabold text-gray-400 uppercase">Pay Online & UPI Apps</span>
+    <span className="text-[10px] font-black text-emerald-400">₹{Number(totalAmount || 0).toFixed(2)}</span>
+  </div>
+
+  {/* Razorpay Button */}
+  <button
+    type="button"
+    disabled={isPlacingOrder}
+    onClick={() => {
+      setSelectedPayOption('razorpay');
+      const method = useWalletBalance && walletDeduction > 0
+        ? 'Wallet + Razorpay Online'
+        : 'Razorpay Online';
+      triggerGatewayWithAutoConfirm('razorpay', method);
+    }}
+    className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 disabled:opacity-50 text-white p-3 rounded-xl text-xs font-black flex justify-between items-center cursor-pointer transition shadow-md"
+  >
+    <span className="flex items-center gap-2">
+      <span>💳</span>
+      <span>Pay with Razorpay</span>
+    </span>
+    <div className="flex items-center gap-1.5">
+      <span className="text-[10px] bg-black/30 text-amber-300 px-2 py-0.5 rounded-md font-black">
+        ₹{Number(totalAmount || 0).toFixed(2)}
+      </span>
+      <ChevronRight size={14} />
+    </div>
+  </button>
+
+  {/* PhonePe Auto-Confirm Button */}
+  <button
+    type="button"
+    disabled={isPlacingOrder}
+    onClick={() => {
+      setSelectedPayOption('phonepe');
+      const method = useWalletBalance && walletDeduction > 0
+        ? 'Wallet + PhonePe UPI'
+        : 'PhonePe UPI';
+      triggerGatewayWithAutoConfirm('phonepe', method);
+    }}
+    className={`w-full border p-2.5 rounded-xl text-xs font-bold flex justify-between items-center cursor-pointer transition disabled:opacity-50 ${
+      darkMode ? 'bg-slate-700 border-slate-600 hover:bg-slate-600' : 'bg-gray-50 border-gray-200 hover:bg-gray-100'
+    }`}
+  >
+    <span className="flex items-center gap-2">
+      <img
+        src="https://upload.wikimedia.org/wikipedia/commons/7/71/PhonePe_Logo.svg"
+        alt="PhonePe"
+        className="w-5 h-5 object-contain rounded bg-white p-0.5"
+      />
+      <span>PhonePe</span>
+    </span>
+    <div className="flex items-center gap-1.5">
+      <span className="text-[10px] bg-emerald-500/20 text-emerald-400 px-2 py-0.5 rounded-md font-black">
+        ₹{Number(totalAmount || 0).toFixed(2)}
+      </span>
+      <ChevronRight size={13} />
+    </div>
+  </button>
+
+  {/* GPay Auto-Confirm Button */}
+  <button
+    type="button"
+    disabled={isPlacingOrder}
+    onClick={() => {
+      setSelectedPayOption('gpay');
+      const method = useWalletBalance && walletDeduction > 0
+        ? 'Wallet + Google Pay (GPay)'
+        : 'Google Pay (GPay)';
+      triggerGatewayWithAutoConfirm('gpay', method);
+    }}
+    className={`w-full border p-2.5 rounded-xl text-xs font-bold flex justify-between items-center cursor-pointer transition disabled:opacity-50 ${
+      darkMode ? 'bg-slate-700 border-slate-600 hover:bg-slate-600' : 'bg-gray-50 border-gray-200 hover:bg-gray-100'
+    }`}
+  >
+    <span className="flex items-center gap-2">
+      <img
+        src="https://upload.wikimedia.org/wikipedia/commons/f/f2/Google_Pay_Logo.svg"
+        alt="GPay"
+        className="w-5 h-5 object-contain rounded bg-white p-0.5"
+      />
+      <span>Google Pay / GPay</span>
+    </span>
+    <div className="flex items-center gap-1.5">
+      <span className="text-[10px] bg-emerald-500/20 text-emerald-400 px-2 py-0.5 rounded-md font-black">
+        ₹{Number(totalAmount || 0).toFixed(2)}
+      </span>
+      <ChevronRight size={13} />
+    </div>
+  </button>
+</div>
+
+{/* 3. Cash on Delivery (COD) */}
+<div className={`${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-gray-200 text-slate-900'} rounded-2xl border shadow-sm overflow-hidden text-xs`}>
+  <div>
+    <button
+      type="button"
+      onClick={() => {
+        setExpandedPaySection(expandedPaySection === 'cod' ? '' : 'cod');
+        setSelectedPayOption('cod');
+      }}
+      className="w-full p-3.5 flex items-center justify-between font-black cursor-pointer"
+    >
+      <div className="flex items-center gap-2">
+        <span className="text-sm">💵</span>
+        <span>Cash on Delivery (COD)</span>
+        <span className="text-[11px] font-bold text-amber-400">Pay at Doorstep</span>
+      </div>
+      <span className="text-slate-400 text-xs">{expandedPaySection === 'cod' ? '⌃' : '⌄'}</span>
+    </button>
+
+    {expandedPaySection === 'cod' && (
+      <div className={`px-3.5 pb-3.5 space-y-2 ${darkMode ? 'bg-slate-900/40' : 'bg-slate-50'}`}>
+        <button
+          type="button"
+          disabled={isPlacingOrder}
+          onClick={() => {
+            const codMethod = useWalletBalance && walletDeduction > 0
+              ? 'Wallet + Cash on Delivery (COD)'
+              : 'Cash on Delivery (COD)';
+            processOrderCompletion(codMethod);
+          }}
+          className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white py-2.5 rounded-xl font-black text-xs shadow cursor-pointer transition"
+        >
+          {isPlacingOrder ? 'Placing COD Order...' : `Place COD Order (₹${Number(totalAmount || 0).toFixed(2)})`}
+        </button>
+      </div>
+    )}
+  </div>
+</div>
+
+                <div className={`${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-gray-200 text-gray-900'} p-4 rounded-2xl border shadow-sm space-y-3 text-center`}>
+                  <span className="text-[10px] font-extrabold text-gray-400 uppercase tracking-wider block">Scan & Pay via PhonePe / GPay</span>
+
+                  <div className="bg-white p-3 rounded-2xl inline-block shadow-lg mx-auto border-2 border-amber-500">
+                    <img
+                      src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(`upi://pay?pa=nbommali52@ybl&pn=FoodieeApp&am=${Number(totalAmount || 0).toFixed(2)}&cu=INR`)}`}
+                      alt="Payment QR Code"
+                      className="w-36 h-36 mx-auto rounded-lg"
+                      onError={(e) => {
+                        e.target.onerror = null;
+                        e.target.src = `https://chart.googleapis.com/chart?chs=180x180&cht=qr&chl=${encodeURIComponent(`upi://pay?pa=nbommali52@ybl&pn=FoodieeApp&am=${Number(totalAmount || 0).toFixed(2)}&cu=INR`)}`;
+                      }}
+                    />
+                    <div className="mt-2 space-y-1 bg-amber-50 p-2 rounded-xl border border-amber-200">
+                      <p className="text-[10px] font-black text-slate-900">scan & pay</p>
+                      <p className="text-sm font-black text-emerald-600 bg-emerald-50 py-1 px-2 rounded-lg border border-emerald-200">
+                        Total Amount: ₹{Number(totalAmount || 0).toFixed(2)}
+                      </p>
+                    </div>
+                  </div>
+                </div>
 
                 </div>
               ) : activeTab === 'favorites' ? (
@@ -3454,65 +4191,73 @@ const detectLiveGpsLocation = () => {
                           }
                           return true;
                         })
-                        .map(shop => (
-                          <div 
-                            key={shop.id} 
-                            onClick={() => { 
-                              if (shop.shopOpen === false) {
-                                toast.error('❌ This shop is currently closed!');
-                                return;
-                              }
-                              setSelectedCategory(shop.category || 'Food'); 
-                              setSelectedShop(shop); 
-                            }} 
-                            className="bg-gradient-to-br from-slate-900 via-slate-850 to-slate-900 border border-slate-700/80 rounded-[30px] overflow-hidden shadow-xl shadow-black/30 cursor-pointer group hover:border-[#fc8019] transition-all duration-300 transform hover:scale-[1.01] relative"
-                          >
-                            <div className="absolute top-0 right-0 w-28 h-28 bg-orange-500/10 rounded-full blur-2xl group-hover:bg-orange-500/20 transition-all"></div>
-                            
-                            <div className="w-full h-36 relative overflow-hidden bg-slate-950">
-    <img 
-        src={shop.imageUrl} 
-        alt={shop.name} 
-        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 opacity-90" 
-    />
-    
-    {/* 👇 ఇక్కడ ఈ కోడ్ పేస్ట్ చేయాలి */}
-    {shop.shopOpen === false && (
+                       .map((shop) => (
+  <div
+    key={shop.id}
+    onClick={() => {
+      if (shop.shopOpen === false) {
+        toast.error('❌ This shop is currently closed!');
+        return;
+      }
+      setSelectedCategory(shop.category || 'Food');
+      setSelectedShop(shop);
+    }}
+    className="bg-gradient-to-br from-slate-900 via-slate-850 to-slate-900 border border-slate-700/80 rounded-[30px] overflow-hidden shadow-xl shadow-black/30 cursor-pointer group hover:border-[#fc8019] transition-all duration-300 transform hover:scale-[1.01] relative"
+  >
+    <div className="absolute top-0 right-0 w-28 h-28 bg-orange-500/10 rounded-full blur-2xl group-hover:bg-orange-500/20 transition-all" />
+
+    <div className="w-full min-w-0 relative overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-amber-950/50">
+  {shop.shopOpen === false && (
     <div className="absolute inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center z-20">
-        <span className="bg-rose-500 text-white font-black px-3 py-1.5 rounded-full text-xs uppercase shadow-lg">Shop Closed ❌</span>
+      <span className="bg-rose-500 text-white font-black px-3 py-1.5 rounded-full text-xs uppercase shadow-lg">Shop Closed ❌</span>
     </div>
-)}
-    
-    <div className="absolute top-3 left-3 right-3 flex justify-between items-center z-10">
-        <span className="bg-slate-950/80 backdrop-blur-md text-amber-400 border border-amber-500/30 text-[10px] font-black px-3 py-1 rounded-full uppercase tracking-wider shadow">
-            ⚡ {shop.time || '15-20 mins'}
+  )}
+
+  <div className="absolute top-2.5 left-3 right-3 flex justify-between items-center z-10">
+    <span className="bg-slate-950/85 backdrop-blur-md text-amber-400 border border-amber-500/40 text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider shadow">
+      ⚡ {shop.time || '15-20 mins'}
+    </span>
+    <button
+      onClick={(e) => {
+        e.stopPropagation();
+        toggleFavorite(shop);
+      }}
+      className="w-8 h-8 rounded-full bg-slate-950/85 backdrop-blur-md border border-slate-700 flex items-center justify-center text-sm shadow transition hover:scale-110 cursor-pointer"
+    >
+      {favorites.some((f) => f.id === shop.id) ? '❤' : '🤍'}
+    </button>
+  </div>
+
+  <ShopCardMediaStrip shop={shop} selectedCategory={selectedCategory} />
+
+  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/25 to-slate-950/45 z-[5] pointer-events-none" />
+
+  <div className="absolute bottom-2.5 left-3.5 right-3.5 z-10 flex items-center gap-2.5 pointer-events-none min-w-0">
+    <div className="w-10 h-10 rounded-full p-[2px] bg-gradient-to-tr from-amber-400 via-orange-500 to-rose-500 shadow-lg shrink-0">
+      <div className="w-full h-full rounded-full bg-slate-950 flex items-center justify-center border border-white/15">
+        <span className="text-xs font-black tracking-wider bg-gradient-to-r from-amber-300 via-orange-400 to-rose-400 bg-clip-text text-transparent uppercase">
+          {(shop.name || 'S')
+            .trim()
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((w) => w[0])
+            .join('')}
         </span>
-        <button 
-            onClick={(e) => { 
-                e.stopPropagation(); 
-                toggleFavorite(shop); 
-            }} 
-            className="w-9 h-9 rounded-full bg-slate-950/80 backdrop-blur-md border border-slate-700 flex items-center justify-center text-sm shadow transition hover:scale-110 cursor-pointer"
-        >
-            {favorites.some(f => f.id === shop.id) ? '❤' : '🤍'}
-        </button>
+      </div>
     </div>
 
-    <div className="absolute bottom-3 left-4 right-4 z-10 flex justify-between items-end">
-        <div className="space-y-0.5">
-            <h4 className="text-sm font-black text-white group-hover:text-[#fc8019] transition-colors drop-shadow">
-                {shop.name}
-            </h4>
-            <p className="text-[10px] text-slate-300 font-medium truncate max-w-[220px]">
-                {shop.address}
-            </p>
-        </div>
+    <div className="space-y-0.5 min-w-0 flex-1">
+      <h4 className="text-base font-black tracking-tight leading-tight bg-gradient-to-r from-amber-300 via-orange-400 to-rose-400 bg-clip-text text-transparent truncate">
+        {shop.name}
+      </h4>
+      <p className="text-[10px] font-semibold text-slate-200/95 truncate">
+        {shop.address}
+      </p>
     </div>
+  </div>
 </div>
-                           
-                          
 
-                            <div className="px-4 py-3 bg-slate-950/80 border-t border-slate-800/80 flex items-center justify-between text-[11px] relative z-20">
+  <div className="px-4 py-3 bg-slate-950/80 border-t border-slate-800/80 flex items-center justify-between text-[11px] relative z-20">
   <span className={`text-[10px] font-bold uppercase tracking-wider ${shop.shopOpen === false ? 'text-rose-400' : 'text-emerald-400'}`}>
     {shop.shopOpen === false ? '🔴 Closed • Opens at 9:00 AM' : '🟢 FOOD • OPEN NOW'}
   </span>
