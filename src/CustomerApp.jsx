@@ -14,6 +14,7 @@ import { Capacitor } from '@capacitor/core';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { Geolocation } from '@capacitor/geolocation';
 
+
 import grocery1 from './assets/grocery1.jpg';
 import grocery2 from './assets/grocery2.jpg';
 import grocery3 from './assets/grocery3.jpg';
@@ -1414,6 +1415,7 @@ const detectLiveGpsLocation = () => {
 
   const [isPaymentScreen, setIsPaymentScreen] = useState(false);
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
+  const [staticQrOrder, setStaticQrOrder] = useState(null);
   const [selectedPayOption, setSelectedPayOption] = useState('razorpay');
   const [expandedPaySection, setExpandedPaySection] = useState('upi');
   const [upiIdInput, setUpiIdInput] = useState('');
@@ -1848,45 +1850,53 @@ const processOrderCompletion = async (methodName, customTxnId = '') => {
     await processOrderCompletion(method);
   };
 
-  const submitRating = (orderId) => {
+ const submitRating = (orderId) => {
     setBackendOrders(backendOrders.map(o => (o.id === orderId || o.orderId === orderId) ? { ...o, rating: stars } : o));
     setRatingModal(null);
     toast.success('⭐ Thank you for your feedback!');
   };
+
   const downloadOrderReceipt = (orderObj) => {
     if (!orderObj) return;
+    const orderCode = orderObj.orderId || `#ORD-${orderObj.id || ''}`;
+    const totalAmt = Number(orderObj.totalAmount ?? orderObj.total ?? 0).toFixed(2);
+    const deliveryAmt = Number(orderObj.deliveryFee ?? 0).toFixed(2);
+    const walletAmt = Number(orderObj.walletUsed ?? 0);
+
     const receiptText = [
       "==========================================",
       "           FOODIEE ORDER RECEIPT          ",
       "==========================================",
-      `Order ID      : ${orderObj.orderId || orderObj.id}`,
-      `Date & Time   : ${orderObj.date || new Date().toLocaleString()}`,
-      `Status        : ${orderObj.status || 'Pending Approval'}`,
+      `Order ID      : ${orderCode}`,
+      `Date & Time   : ${orderObj.date || orderObj.orderTime || new Date().toLocaleString()}`,
+      `Status        : ${orderObj.status || 'COMPLETED'}`,
       "------------------------------------------",
       `Shop Name     : ${orderObj.shopName || orderObj.shop || 'Store'}`,
-      `Customer      : ${orderObj.customerName || 'Customer'} (${orderObj.customerMobile || ''})`,
+      `Customer      : ${orderObj.customerName || address?.name || 'Customer'} (${orderObj.customerMobile || address?.mobile || phone || ''})`,
       `Address       : ${orderObj.deliveryAddress || ''}`,
       "------------------------------------------",
       `Items         : ${orderObj.items || ''}`,
-      `Delivery Fee  : ₹${Number(orderObj.deliveryFee || 0).toFixed(2)}`,
-      orderObj.walletUsed > 0 ? `Wallet Used   : -₹${Number(orderObj.walletUsed).toFixed(2)}` : null,
+      `Delivery Fee  : Rs. ${deliveryAmt}`,
+      walletAmt > 0 ? `Wallet Used   : -Rs. ${walletAmt.toFixed(2)}` : null,
       `Payment Method: ${orderObj.paymentMethod || 'COD'}`,
-      `Total Paid    : ₹${Number(orderObj.totalAmount || 0).toFixed(2)}`,
+      `Txn ID        : ${orderObj.transactionId || 'N/A'}`,
+      `Total Paid    : Rs. ${totalAmt}`,
       "==========================================",
       "       Thank you for ordering with Foodiee! ",
       "=========================================="
     ].filter(Boolean).join("\n");
 
+    const safeFileName = `Foodiee_Receipt_${String(orderCode).replace(/[^a-zA-Z0-9_-]/g, '_')}.txt`;
     const blob = new Blob([receiptText], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `Foodiee_Receipt_${(orderObj.orderId || orderObj.id || 'order').toString().replace(/[^a-zA-Z0-9_-]/g, '_')}.txt`;
+    link.download = safeFileName;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    toast.success('📄 Receipt downloaded successfully!');
+    toast.success(`📄 Receipt downloaded: ${safeFileName}`);
   };
 
   const toggleFavorite = (shop) => {
@@ -2246,11 +2256,11 @@ const processOrderCompletion = async (methodName, customTxnId = '') => {
                   <span className="font-bold text-amber-300">{receiptModalOrder.status}</span>
                 </div>
                 <div className="flex justify-between">
-               <span className="text-slate-400">Txn ID:</span>
-               <span className="font-black text-emerald-400 truncate max-w-[180px]">
-                {receiptModalOrder.transactionId || 'N/A'}
-               </span>
-              </div>
+                  <span className="text-slate-400">Txn ID:</span>
+                  <span className="font-black text-emerald-400 truncate max-w-[180px]">
+                    {receiptModalOrder.transactionId || 'N/A'}
+                  </span>
+                </div>
                 <div className="border-t border-slate-800 pt-1.5 mt-1.5">
                   <p className="text-slate-400 text-[10px]">Items:</p>
                   <p className="text-white font-sans text-xs font-bold">{receiptModalOrder.items}</p>
@@ -2281,6 +2291,24 @@ const processOrderCompletion = async (methodName, customTxnId = '') => {
               <p className="text-[10px] text-slate-400 text-center pt-1">
                 ⏱️ ఈ రిసీప్ట్ కొన్ని సెకన్లలో ఆటోమేటిక్‌గా క్లోజ్ అవుతుంది.
               </p>
+            </div>
+          </div>
+        )}
+
+        {staticQrOrder && (
+          <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 overflow-y-auto">
+            <div className="w-full max-w-sm">
+              <StaticQrPayment
+                orderId={staticQrOrder.id}
+                amount={staticQrOrder.totalAmount}
+                onSuccess={() => {
+                  toast.success('✅ UTR సబ్‌మిట్ అయింది! Admin వెరిఫికేషన్ తర్వాత కన్ఫర్మ్ అవుతుంది.');
+                }}
+                onCancel={() => {
+                  setStaticQrOrder(null);
+                  setActiveTab('history');
+                }}
+              />
             </div>
           </div>
         )}
@@ -3764,7 +3792,6 @@ const processOrderCompletion = async (methodName, customTxnId = '') => {
     </div>
   </button>
 </div>
-
 {/* 3. Cash on Delivery (COD) */}
 <div className={`${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-gray-200 text-slate-900'} rounded-2xl border shadow-sm overflow-hidden text-xs`}>
   <div>
@@ -3803,29 +3830,6 @@ const processOrderCompletion = async (methodName, customTxnId = '') => {
     )}
   </div>
 </div>
-
-                <div className={`${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-gray-200 text-gray-900'} p-4 rounded-2xl border shadow-sm space-y-3 text-center`}>
-                  <span className="text-[10px] font-extrabold text-gray-400 uppercase tracking-wider block">Scan & Pay via PhonePe / GPay</span>
-
-                  <div className="bg-white p-3 rounded-2xl inline-block shadow-lg mx-auto border-2 border-amber-500">
-                    <img
-                      src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(`upi://pay?pa=nbommali52@ybl&pn=FoodieeApp&am=${Number(totalAmount || 0).toFixed(2)}&cu=INR`)}`}
-                      alt="Payment QR Code"
-                      className="w-36 h-36 mx-auto rounded-lg"
-                      onError={(e) => {
-                        e.target.onerror = null;
-                        e.target.src = `https://chart.googleapis.com/chart?chs=180x180&cht=qr&chl=${encodeURIComponent(`upi://pay?pa=nbommali52@ybl&pn=FoodieeApp&am=${Number(totalAmount || 0).toFixed(2)}&cu=INR`)}`;
-                      }}
-                    />
-                    <div className="mt-2 space-y-1 bg-amber-50 p-2 rounded-xl border border-amber-200">
-                      <p className="text-[10px] font-black text-slate-900">scan & pay</p>
-                      <p className="text-sm font-black text-emerald-600 bg-emerald-50 py-1 px-2 rounded-lg border border-emerald-200">
-                        Total Amount: ₹{Number(totalAmount || 0).toFixed(2)}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
                 </div>
               ) : activeTab === 'favorites' ? (
                 <div className="space-y-2.5 text-xs">
@@ -4486,6 +4490,16 @@ const processOrderCompletion = async (methodName, customTxnId = '') => {
   className="bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 rounded-xl font-black text-[10px] shadow cursor-pointer"
 >
   🔄 Re-Order
+</button>
+
+<button
+  type="button"
+  onClick={() => downloadOrderReceipt(ord)}
+  aria-label="Download"
+  title="Download"
+  className="bg-amber-500 hover:bg-amber-400 text-slate-950 p-1.5 rounded-xl flex items-center justify-center shadow cursor-pointer transition"
+>
+  <ReceiptTrayLogo size={14} />
 </button>
                           </div>
                         </div>
