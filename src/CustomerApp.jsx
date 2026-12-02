@@ -13,6 +13,9 @@ import logo from './assets/logo.png';
 import { Capacitor } from '@capacitor/core';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { Geolocation } from '@capacitor/geolocation';
+import { jsPDF } from 'jspdf';
+import { Filesystem, Directory } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 
 
 import grocery1 from './assets/grocery1.jpg';
@@ -143,7 +146,6 @@ function getCategory5Images(categoryText, fallbackCategoryText = '', shopSeed = 
   const offset = sourceList.length > 0 ? hash % sourceList.length : 0;
   return [...sourceList.slice(offset), ...sourceList.slice(0, offset)];
 }
-
 function ShopCardMediaStrip({ shop, selectedCategory }) {
   const images = getCategory5Images(shop?.category, selectedCategory, shop?.id ?? shop?.name);
   const [activeIdx, setActiveIdx] = React.useState(0);
@@ -153,7 +155,7 @@ function ShopCardMediaStrip({ shop, selectedCategory }) {
   React.useEffect(() => {
     setActiveIdx(0);
     if (stripRef.current) {
-      stripRef.current.scrollTo({ left: 0, behavior: 'smooth' });
+      stripRef.current.scrollTo({ left: 0, behavior: 'auto' });
     }
   }, [shop?.id, selectedCategory]);
 
@@ -162,12 +164,12 @@ function ShopCardMediaStrip({ shop, selectedCategory }) {
     const timer = setInterval(() => {
       setActiveIdx((prev) => {
         const next = (prev + 1) % images.length;
-        const el = slideRefs.current[next];
-        if (el && stripRef.current) {
-          el.scrollIntoView({
+        const container = stripRef.current;
+        const slideEl = slideRefs.current[next];
+        if (container && slideEl) {
+          container.scrollTo({
+            left: slideEl.offsetLeft,
             behavior: 'smooth',
-            block: 'nearest',
-            inline: 'center',
           });
         }
         return next;
@@ -292,6 +294,24 @@ const calculateDeliveryTime = (lat1, lon1, lat2, lon2) => {
   const estimatedMins = Math.max(10, Math.round(distanceKm * 3));
   return `${estimatedMins} Mins`;
 };
+function ReceiptTrayLogo({ size = 14 }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M12 3v12" />
+      <path d="m7 10 5 5 5-5" />
+      <path d="M5 20h14" />
+    </svg>
+  );
+}
 export default function CustomerApp() {
   const [isLoggedIn, setIsLoggedIn] = useState(() => {
     const savedMobile = localStorage.getItem('userMobile');
@@ -457,7 +477,15 @@ export default function CustomerApp() {
   const [activeChatRecipient, setActiveChatRecipient] = useState(null); 
 
   const [backendFoodItems, setBackendFoodItems] = useState([]);
-  const [allShops, setAllShops] = useState([]);
+  const [allShops, setAllShops] = useState(() => {
+    try {
+      const cached = localStorage.getItem('foodiee_cached_shops_v1');
+      return cached ? JSON.parse(cached) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [isLoadingShops, setIsLoadingShops] = useState(true);
   const [backendOrders, setBackendOrders] = useState([]);
   const [userPhoto, setUserPhoto] = useState('https://api.dicebear.com/7.x/avataaars/svg?seed=Naveen');
 
@@ -817,49 +845,75 @@ try {
     const interval = setInterval(fetchOrdersLive, 6000);
     return () => clearInterval(interval);
   }, [phone, activeTrackingOrder?.id]);
+useEffect(() => {
+    const fetchInitialData = async (isBackgroundSync = false) => {
+      let cachedCount = 0;
+      try {
+        const cachedRaw = localStorage.getItem('foodiee_cached_shops_v1');
+        if (cachedRaw) {
+          const parsedCached = JSON.parse(cachedRaw);
+          if (Array.isArray(parsedCached) && parsedCached.length > 0) {
+            cachedCount = parsedCached.length;
+            setAllShops((prev) => (prev && prev.length > 0 ? prev : parsedCached));
+          }
+        }
+      } catch {}
 
-  useEffect(() => {
-    const fetchInitialData = async () => {
+      if (!isBackgroundSync && cachedCount === 0) {
+        setIsLoadingShops(true);
+      }
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 12000);
+
       try {
         const [foodRes, shopRes] = await Promise.all([
-          fetch(`${API_BASE_URL}/api/food/all`),
-          fetch(`${API_BASE_URL}/api/shop/all`)
+          fetch(`${API_BASE_URL}/api/food/all`, { signal: controller.signal }),
+          fetch(`${API_BASE_URL}/api/shop/all`, { signal: controller.signal })
         ]);
 
         if (foodRes.ok) {
           const foodData = await foodRes.json();
-          setBackendFoodItems(foodData);
+          setBackendFoodItems(Array.isArray(foodData) ? foodData : []);
         }
 
-       if (shopRes.ok) {
-  const shopData = await shopRes.json();
-  const shopsList = Array.isArray(shopData) ? shopData : [];
-  setAllShops(shopsList);
+        if (shopRes.ok) {
+          const shopData = await shopRes.json();
+          const shopsList = Array.isArray(shopData) ? shopData : [];
+          setAllShops(shopsList);
 
-  setSelectedShop(prev => {
-    if (!prev) return prev;
-    const latestMatch = shopsList.find(s => String(s.id) === String(prev.id));
-    if (!latestMatch) return prev;
-    const latestOpen = latestMatch.shopOpen === true || latestMatch.isOpen === true || latestMatch.shop_open === true || latestMatch.status === 'Open & Accepting Orders';
-    return {
-      ...prev,
-      name: latestMatch.shopName || latestMatch.name || prev.name,
-      address: latestMatch.address || prev.address,
-      category: latestMatch.category || prev.category,
-      shopOpen: latestOpen
-    };
-  });
-}
+          try {
+            localStorage.setItem('foodiee_cached_shops_v1', JSON.stringify(shopsList));
+          } catch {}
+
+          setSelectedShop(prev => {
+            if (!prev) return prev;
+            const latestMatch = shopsList.find(s => String(s.id) === String(prev.id));
+            if (!latestMatch) return prev;
+            const latestOpen =
+              latestMatch.shopOpen === true ||
+              latestMatch.isOpen === true ||
+              latestMatch.shop_open === true ||
+              latestMatch.status === 'Open & Accepting Orders';
+            return {
+              ...prev,
+              name: latestMatch.shopName || latestMatch.name || prev.name,
+              address: latestMatch.address || prev.address,
+              category: latestMatch.category || prev.category,
+              shopOpen: latestOpen
+            };
+          });
+        }
 
         const userMob = phone || localStorage.getItem('userMobile');
         if (userMob && userMob.length === 10) {
-          const orderRes = await fetch(`${API_BASE_URL}/api/orders/customer/${userMob}`);
+          const orderRes = await fetch(`${API_BASE_URL}/api/orders/customer/${userMob}`, { signal: controller.signal });
           if (orderRes.ok) {
             const orderData = await orderRes.json();
             setBackendOrders(orderData);
           }
 
-          const profileRes = await fetch(`${API_BASE_URL}/api/users/profile/${userMob}`);
+          const profileRes = await fetch(`${API_BASE_URL}/api/users/profile/${userMob}`, { signal: controller.signal });
           if (profileRes.ok) {
             const profileData = await profileRes.json();
             if (profileData.profilePhoto) {
@@ -874,13 +928,16 @@ try {
         }
       } catch (error) {
         console.error("Error fetching initial data:", error);
+      } finally {
+        clearTimeout(timeoutId);
+        setIsLoadingShops(false);
       }
     };
 
-    fetchInitialData();
+    fetchInitialData(false);
 
-    // ✅ ప్రతి 3 సెకన్లకు ఒకసారి షాప్స్ మరియు ఐటెమ్స్ స్టేటస్ ఆటోమేటిక్‌గా సింక్ అవుతుంది
-    const liveSyncInterval = setInterval(fetchInitialData, 6000);
+    // ✅ ప్రతి 30 సెకన్లకు ఒకసారి షాప్స్ మరియు ఐటెమ్స్ స్టేటస్ ఆటోమేటిక్‌గా సింక్ అవుతుంది
+    const liveSyncInterval = setInterval(() => fetchInitialData(true), 30000);
     return () => clearInterval(liveSyncInterval);
   }, [phone]);
   useEffect(() => {
@@ -925,61 +982,78 @@ try {
       heartbeatIncoming: 4000,
       heartbeatOutgoing: 4000,
       onConnect: () => {
-        stompClient.subscribe(`/topic/location/${activeTrackingOrder.id || activeTrackingOrder.orderId}`, (message) => {
-          const locationData = JSON.parse(message.body);
-          const lat = locationData.lat !== undefined ? locationData.lat : locationData.latitude;
-          const lng = locationData.lng !== undefined ? locationData.lng : locationData.longitude;
-          
-          const safeLat = (lat && lat > 18 && lat < 19) ? lat : 18.5793;
-          const safeLng = (lng && lng > 84 && lng < 85) ? lng : 84.4452;
+        const orderKeys = Array.from(
+          new Set(
+            [activeTrackingOrder.id, activeTrackingOrder.orderId]
+              .filter((val) => val !== undefined && val !== null && String(val).trim() !== '')
+              .map((val) => String(val))
+          )
+        );
 
-          setDeliveryBoyCoords({ lat: safeLat, lng: safeLng });
-          setRiderLocation({ lat: safeLat, lng: safeLng });
+        const handleRiderLocation = (message) => {
+          try {
+            const locationData = JSON.parse(message.body);
+            const rawLat = locationData.lat ?? locationData.latitude;
+            const rawLng = locationData.lng ?? locationData.longitude;
+            const parsedLat = Number(rawLat);
+            const parsedLng = Number(rawLng);
 
-          if (locationData.status) {
-            setActiveTrackingOrder(prev => ({ ...prev, status: locationData.status }));
+            if (Number.isFinite(parsedLat) && Number.isFinite(parsedLng) && parsedLat !== 0 && parsedLng !== 0) {
+              setDeliveryBoyCoords({ lat: parsedLat, lng: parsedLng });
+              setRiderLocation({ lat: parsedLat, lng: parsedLng });
+            }
+
+            if (locationData.status) {
+              setActiveTrackingOrder((prev) => (prev ? { ...prev, status: locationData.status } : prev));
+            }
+          } catch (err) {
+            console.error('Error parsing rider location message:', err);
           }
-        });
+        };
 
-        stompClient.subscribe(`/topic/chat/${activeTrackingOrder.id || activeTrackingOrder.orderId}`, (message) => {
-          const chatData = JSON.parse(message.body);
-          if (chatData.senderType !== 'customer') {
-            setUnreadOrderCount(prev => prev + 1);
-            toast.success(`💬 న్యూ ఆర్డర్ మెసేజ్ వచ్చింది!`);
-            showNativeNotification("Order Message 💬", chatData.message || "New message from delivery/shop");
-          }
-        });
+        orderKeys.forEach((trackKey) => {
+          stompClient.subscribe(`/topic/track/delivery/${trackKey}`, handleRiderLocation);
+          stompClient.subscribe(`/topic/location/${trackKey}`, handleRiderLocation);
 
-       stompClient.subscribe(`/topic/order/status/${activeTrackingOrder.id || activeTrackingOrder.orderId}`, (message) => {
-          const newStatus = message.body;
-          setActiveTrackingOrder(prev => ({ ...prev, status: newStatus }));
-          toast.success(`📦 Order Status Updated: ${newStatus}`);
+          stompClient.subscribe(`/topic/chat/${trackKey}`, (message) => {
+            const chatData = JSON.parse(message.body);
+            if (chatData.senderType !== 'customer') {
+              setUnreadOrderCount((prev) => prev + 1);
+              toast.success('💬 న్యూ ఆర్డర్ మెసేజ్ వచ్చింది!');
+              showNativeNotification('Order Message 💬', chatData.message || 'New message from delivery/shop');
+            }
+          });
 
-          // 🌟 కలర్‌ఫుల్ మరియు స్టైలిష్ నోటిఫికేషన్
-          const notificationTitle = "🔥 𝙁𝙤𝙤𝙙𝙞𝙚𝙚 • 𝗔𝗿𝗿𝗶𝘃𝗶𝗻𝗴 𝗦𝗵𝗼𝗿𝘁𝗹𝘆";
-          const notificationOptions = {
+          stompClient.subscribe(`/topic/order/status/${trackKey}`, (message) => {
+            const newStatus = message.body;
+            setActiveTrackingOrder((prev) => (prev ? { ...prev, status: newStatus } : prev));
+            toast.success(`📦 Order Status Updated: ${newStatus}`);
+
+            const notificationTitle = '🔥 𝙁𝙤𝙤𝙙𝙞𝙚𝙚 • 𝗔𝗿𝗿𝗶𝘃𝗶𝗻𝗴 𝗦𝗵𝗼𝗿𝘁𝗹𝘆';
+            const notificationOptions = {
               body: `🍕 Your order status changed to: ${newStatus}! Tap to track 🛵`,
               icon: logo,
               badge: logo,
-              vibrate: [200, 100, 200]
-          };
+              vibrate: [200, 100, 200],
+            };
 
-          if ("Notification" in window && Notification.permission === "granted") {
+            if ('Notification' in window && Notification.permission === 'granted') {
               new Notification(notificationTitle, notificationOptions);
-          } else if ("Notification" in window && Notification.permission !== "denied") {
-              Notification.requestPermission().then(permission => {
-                  if (permission === "granted") {
-                      new Notification(notificationTitle, notificationOptions);
-                  }
+            } else if ('Notification' in window && Notification.permission !== 'denied') {
+              Notification.requestPermission().then((permission) => {
+                if (permission === 'granted') {
+                  new Notification(notificationTitle, notificationOptions);
+                }
               });
-          }
+            }
+          });
         });
       },
     });
 
     stompClient.activate();
     return () => stompClient.deactivate();
-  }, [activeTrackingOrder?.id]); 
+  }, [activeTrackingOrder?.id]);
   
   const handlePhotoUpload = async (e) => {
     const file = e.target.files[0];
@@ -1683,6 +1757,11 @@ const processOrderCompletion = async (methodName, customTxnId = '') => {
     ? `Wallet (₹${usedWalletAmt.toFixed(2)}) + ${methodName}`
     : methodName;
 
+  const finalShopLat = Number(selectedShop?.lat ?? selectedShop?.latitude) || 18.5793;
+  const finalShopLng = Number(selectedShop?.lng ?? selectedShop?.longitude) || 84.4452;
+  const finalCustLat = Number(address.latitude) || finalShopLat;
+  const finalCustLng = Number(address.longitude) || finalShopLng;
+
   const newOrderPayload = {
     customerName: currentCustomerName,
     customerMobile: userMob,
@@ -1856,49 +1935,281 @@ const processOrderCompletion = async (methodName, customTxnId = '') => {
     toast.success('⭐ Thank you for your feedback!');
   };
 
-  const downloadOrderReceipt = (orderObj) => {
+const downloadOrderReceipt = async (orderObj) => {
     if (!orderObj) return;
-    const orderCode = orderObj.orderId || `#ORD-${orderObj.id || ''}`;
-    const totalAmt = Number(orderObj.totalAmount ?? orderObj.total ?? 0).toFixed(2);
-    const deliveryAmt = Number(orderObj.deliveryFee ?? 0).toFixed(2);
-    const walletAmt = Number(orderObj.walletUsed ?? 0);
 
-    const receiptText = [
-      "==========================================",
-      "           FOODIEE ORDER RECEIPT          ",
-      "==========================================",
-      `Order ID      : ${orderCode}`,
-      `Date & Time   : ${orderObj.date || orderObj.orderTime || new Date().toLocaleString()}`,
-      `Status        : ${orderObj.status || 'COMPLETED'}`,
-      "------------------------------------------",
-      `Shop Name     : ${orderObj.shopName || orderObj.shop || 'Store'}`,
-      `Customer      : ${orderObj.customerName || address?.name || 'Customer'} (${orderObj.customerMobile || address?.mobile || phone || ''})`,
-      `Address       : ${orderObj.deliveryAddress || ''}`,
-      "------------------------------------------",
-      `Items         : ${orderObj.items || ''}`,
-      `Delivery Fee  : Rs. ${deliveryAmt}`,
-      walletAmt > 0 ? `Wallet Used   : -Rs. ${walletAmt.toFixed(2)}` : null,
-      `Payment Method: ${orderObj.paymentMethod || 'COD'}`,
-      `Txn ID        : ${orderObj.transactionId || 'N/A'}`,
-      `Total Paid    : Rs. ${totalAmt}`,
-      "==========================================",
-      "       Thank you for ordering with Foodiee! ",
-      "=========================================="
-    ].filter(Boolean).join("\n");
+    const doc = new jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: 'a4'
+    });
 
-    const safeFileName = `Foodiee_Receipt_${String(orderCode).replace(/[^a-zA-Z0-9_-]/g, '_')}.txt`;
-    const blob = new Blob([receiptText], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = safeFileName;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    toast.success(`📄 Receipt downloaded: ${safeFileName}`);
+    const customerName = String(
+      orderObj.customerName ||
+      address?.name ||
+      localStorage.getItem('userName') ||
+      name ||
+      'Customer'
+    ).trim();
+
+    const custMobile = String(
+      orderObj.customerMobile ||
+      address?.mobile ||
+      phone ||
+      localStorage.getItem('userMobile') ||
+      ''
+    ).trim();
+
+    const orderNo = String(orderObj.orderId || `#ORD-${orderObj.id || ''}`).trim();
+    const rawDate = orderObj.date || orderObj.orderTime || new Date().toLocaleString();
+    const formattedDate = String(rawDate).includes('T')
+      ? new Date(rawDate).toLocaleString('en-IN', {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true
+        })
+      : String(rawDate);
+
+    const orderStatus = String(orderObj.status || 'Confirmed');
+    const shopName = String(orderObj.shopName || orderObj.shop || 'Foodiee Store');
+
+    const rawAddr = String(orderObj.deliveryAddress || '');
+    const cleanAddr =
+      rawAddr
+        .split(',')
+        .map((part) => part.replace(/-\s*$/, '').trim())
+        .filter((part) => part && part !== '-')
+        .join(', ') || 'Ichapuram';
+
+    const deliveryFeeVal = Number(orderObj.deliveryFee ?? 0);
+    const walletUsedVal = Number(orderObj.walletUsed ?? 0);
+    const discountVal = Number(discount || 0);
+    const grandTotalVal = Number(orderObj.totalAmount ?? orderObj.total ?? 0);
+
+    // Items string ni "1x MINI MEALS, 2x BIRYANI" la parse chesi table rows ga chestundi
+    const rawItems = String(orderObj.items || '1x Order Item');
+    const parsedItems = rawItems.split(',').map((chunk, idx) => {
+      const trimmed = chunk.trim();
+      const match = trimmed.match(/^(\d+)\s*[xX]\s*(.+)$/);
+      if (match) {
+        return {
+          qty: match[1],
+          itemName: match[2].trim(),
+          priceText: idx === 0 ? `Rs. ${grandTotalVal.toFixed(2)}` : '-'
+        };
+      }
+      return {
+        qty: '1',
+        itemName: trimmed,
+        priceText: idx === 0 ? `Rs. ${grandTotalVal.toFixed(2)}` : '-'
+      };
+    });
+
+    // Top Right Brand Header (FOODIEE)
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(20);
+    doc.setTextColor(252, 128, 25); // Foodiee Orange (#fc8019)
+    doc.text('FOODIEE', 195, 22, { align: 'right' });
+
+    // Greeting with Customer Name
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10.5);
+    doc.setTextColor(30, 41, 59);
+    doc.text(
+      `Thanks for choosing Foodiee, ${customerName}! Here are your order details:`,
+      15,
+      36
+    );
+
+    // Left Column: Order & Shop Details
+    let leftY = 48;
+    doc.setFontSize(9.5);
+
+    const drawLeftMeta = (label, val, boldVal = true) => {
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(51, 65, 85);
+      doc.text(`${label} `, 15, leftY);
+      const labelWidth = doc.getTextWidth(`${label} `);
+      doc.setFont('helvetica', boldVal ? 'bold' : 'normal');
+      doc.setTextColor(15, 23, 42);
+      doc.text(val, 15 + labelWidth, leftY);
+      leftY += 6;
+    };
+
+    drawLeftMeta('Order No:', orderNo, true);
+    drawLeftMeta('Order placed at:', formattedDate, true);
+    drawLeftMeta('Order Status:', orderStatus, true);
+
+    leftY += 4;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text('Ordered from:', 15, leftY);
+
+    leftY += 5.5;
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text(shopName, 15, leftY);
+
+    leftY += 5;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.8);
+    doc.setTextColor(100, 116, 139);
+    const shopLines = doc.splitTextToSize(`${shopName}, Ichapuram`, 88);
+    doc.text(shopLines, 15, leftY);
+
+    // Right Column: Delivery To (Customer Name & Address)
+    let rightY = 48;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text('Delivery To:', 112, rightY);
+
+    rightY += 5.5;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(15, 23, 42);
+    doc.text(
+      custMobile ? `${customerName} (${custMobile})` : customerName,
+      112,
+      rightY
+    );
+
+    rightY += 5.5;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.8);
+    doc.setTextColor(100, 116, 139);
+    const delLines = doc.splitTextToSize(cleanAddr, 83);
+    doc.text(delLines, 112, rightY);
+
+    // Items Table Header
+    let y = Math.max(leftY + shopLines.length * 4.5, rightY + delLines.length * 4.5) + 12;
+
+    doc.setFillColor(241, 245, 249);
+    doc.rect(15, y, 180, 9, 'F');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Item Name', 19, y + 6);
+    doc.text('Quantity', 105, y + 6, { align: 'center' });
+    doc.text('Price', 191, y + 6, { align: 'right' });
+
+    y += 9;
+
+    parsedItems.forEach((row) => {
+      const wrappedName = doc.splitTextToSize(row.itemName, 78);
+      const rowHeight = Math.max(9.5, wrappedName.length * 5 + 4);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9.5);
+      doc.setTextColor(30, 41, 59);
+      doc.text(wrappedName, 19, y + 6);
+      doc.text(String(row.qty), 105, y + 6, { align: 'center' });
+      doc.text(row.priceText, 191, y + 6, { align: 'right' });
+
+      y += rowHeight;
+      doc.setDrawColor(226, 232, 240);
+      doc.line(15, y, 195, y);
+    });
+
+    // Summary Rows (Right Aligned)
+    y += 6;
+    doc.setFontSize(9.5);
+
+    const drawSummaryLine = (label, valueStr, isDiscount = false) => {
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(51, 65, 85);
+      doc.text(`${label}:`, 155, y, { align: 'right' });
+
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(isDiscount ? 22 : 15, isDiscount ? 163 : 23, isDiscount ? 74 : 42);
+      doc.text(valueStr, 191, y, { align: 'right' });
+      y += 6.5;
+    };
+
+    drawSummaryLine('Delivery Charges', `Rs. ${deliveryFeeVal.toFixed(2)}`);
+
+    if (walletUsedVal > 0) {
+      drawSummaryLine('Wallet Used', `- Rs. ${walletUsedVal.toFixed(2)}`, true);
+    }
+
+    if (discountVal > 0) {
+      drawSummaryLine('Discount Applied', `- Rs. ${discountVal.toFixed(2)}`, true);
+    }
+
+    // Grand Total Highlight Strip
+    y += 1;
+    doc.setFillColor(240, 253, 244); // Soft Emerald tint
+    doc.rect(15, y, 180, 10, 'F');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(22, 163, 74);
+    doc.text('Grand Total:', 155, y + 6.7, { align: 'right' });
+    doc.text(`Rs. ${grandTotalVal.toFixed(2)}`, 191, y + 6.7, { align: 'right' });
+
+    // Footer Disclaimer (Bottom of Page)
+    doc.setDrawColor(226, 232, 240);
+    doc.line(15, 268, 195, 268);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(71, 85, 105);
+    doc.text('Disclaimer:', 15, 274);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(100, 116, 139);
+    const disclaimerText =
+      'This is an acknowledgement of Delivery/Order and not a tax invoice. Menu prices and charges are as provided by the store on Foodiee. Responsibility for applicable taxes lies with the respective store/merchant.';
+    const discLines = doc.splitTextToSize(disclaimerText, 160);
+    doc.text(discLines, 33, 274);
+
+    
+const safeFileName = `Foodiee_Receipt_${orderNo.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+
+    // 👇 సరిగ్గా ఇక్కడ (doc.save కంటే ముందు) ఈ బ్లాక్‌ని పేస్ట్ చేయండి
+    if (typeof Capacitor !== 'undefined' && Capacitor.isNativePlatform()) {
+      try {
+        const dataUri = doc.output('datauristring');
+        const base64Data = dataUri.split(',')[1];
+        const filePathInDownloads = `Download/${safeFileName}`;
+
+        let savedFile;
+        try {
+          // Try saving directly into Android File Manager -> Download folder
+          savedFile = await Filesystem.writeFile({
+            path: filePathInDownloads,
+            data: base64Data,
+            directory: Directory.ExternalStorage,
+            recursive: true,
+          });
+        } catch (extErr) {
+          // Fallback to Documents folder if ExternalStorage is restricted
+          savedFile = await Filesystem.writeFile({
+            path: safeFileName,
+            data: base64Data,
+            directory: Directory.Documents,
+            recursive: true,
+          });
+        }
+
+        toast.success(`📁 Saved in File Manager: ${safeFileName}`);
+        return;
+      } catch (nativeErr) {
+        console.error('File Manager PDF save error:', nativeErr);
+        toast.error('❌ Could not save PDF to File Manager.');
+        return;
+      }
+    }
+
+    // 🌐 Web Browser fallback మాత్రమే ఇక్కడ రన్ అవుతుంది
+    doc.save(safeFileName);
+    toast.success(`📄 PDF Receipt downloaded: ${safeFileName}`);
   };
-
   const toggleFavorite = (shop) => {
     if (favorites.some(f => f.id === shop.id)) {
       setFavorites(favorites.filter(f => f.id !== shop.id));
@@ -1973,6 +2284,8 @@ const processOrderCompletion = async (methodName, customTxnId = '') => {
         time: shop.deliveryTime || '15 mins',
         category: shop.category || shop.shopCategory || 'Store',
         address: shop.address || 'Main Road, Ichapuram',
+        lat: Number(shop.latitude ?? shop.lat ?? 18.5793),
+        lng: Number(shop.longitude ?? shop.lng ?? 84.4452),
         shopOpen: shop.shopOpen === true || shop.isOpen === true || shop.shop_open === true || shop.status === 'Open & Accepting Orders',
         categories: categoriesMap,
         items: shopItems
@@ -4169,7 +4482,20 @@ const processOrderCompletion = async (methodName, customTxnId = '') => {
                   )}
 
                   <div className="space-y-3.5">
-                    {dynamicShops
+                    {isLoadingShops ? (
+                      <div className="relative w-full min-h-[68vh] rounded-3xl overflow-hidden bg-slate-950 flex flex-col items-center justify-end pb-8 text-center select-none">
+                        <img
+                          src="/dancing-toy.gif"
+                          alt="Loading shops..."
+                          className="absolute inset-0 w-full h-full object-cover"
+                        />
+                        <div className="relative z-10 bg-slate-950/75 backdrop-blur-md px-4 py-2 rounded-full border border-amber-400/40">
+                          <p className="text-xs font-black text-amber-300 tracking-wide">
+                            please wait ...
+                          </p>
+                        </div>
+                      </div>
+                    ) : dynamicShops
                       .filter(shop => {
                         if (selectedCategory === 'Food' && foodTypeFilter === 'Veg') {
                           return (shop.category || '').toLowerCase().includes('veg') || (shop.name || '').toLowerCase().includes('tiffen') || (shop.name || '').toLowerCase().includes('veg');
@@ -4195,7 +4521,7 @@ const processOrderCompletion = async (methodName, customTxnId = '') => {
                           }
                           return true;
                         })
-                       .map((shop) => (
+                        .map((shop) => (
   <div
     key={shop.id}
     onClick={() => {
@@ -4423,33 +4749,54 @@ const processOrderCompletion = async (methodName, customTxnId = '') => {
                     </button>
                   </div>
                 </div>
-             ) : activeTab === 'history' ? (
-    <div className="space-y-3 text-xs animate-fadeIn">
-      
-      {/* 👇 ఇక్కడ కొత్తగా బ్యాక్ బటన్ యాడ్ చేయండి */}
-      <div className="flex items-center gap-2 mb-2">
-        <button 
-          onClick={() => setActiveTab('home')} 
-          className="bg-slate-800 hover:bg-slate-700 text-amber-400 px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-1 shadow cursor-pointer transition border border-slate-700"
-        >
-          <span>←</span> Back to Dashboard
-        </button>
-      </div>
+            ) : activeTab === 'history' ? (
+                <div className="space-y-3 text-xs animate-fadeIn">
+                  {/* Back Button */}
+                  <div className="flex items-center gap-2 mb-2">
+                    <button
+                      onClick={() => setActiveTab('home')}
+                      className="bg-slate-800 hover:bg-slate-700 text-amber-400 px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-1 shadow cursor-pointer transition border border-slate-700"
+                    >
+                      <span>←</span> Back to Dashboard
+                    </button>
+                  </div>
 
-      <div className="flex justify-between items-center">
-        <h3 className="font-black text-gray-400 uppercase">My Orders & Live Status (Latest on Top)</h3>
-        <button onClick={() => { const userMob = phone || localStorage.getItem('userMobile'); if (userMob) { fetch(`${API_BASE_URL}/api/orders/customer/${userMob}`).then(res => res.json()).then(data => setBackendOrders(data)); toast.success('Refreshed!'); } }} className="text-[10px] bg-slate-800 text-amber-400 px-2.5 py-1 rounded-lg border border-slate-700">Refresh 🔄</button>
-      </div>
+                  <div className="flex justify-between items-center">
+                    <h3 className="font-black text-gray-400 uppercase">My Orders & Live Status (Latest on Top)</h3>
+                    <button
+                      onClick={() => {
+                        const userMob = phone || localStorage.getItem('userMobile');
+                        if (userMob) {
+                          fetch(`${API_BASE_URL}/api/orders/customer/${userMob}`)
+                            .then(res => res.json())
+                            .then(data => setBackendOrders(data));
+                          toast.success('Refreshed!');
+                        }
+                      }}
+                      className="text-[10px] bg-slate-800 text-amber-400 px-2.5 py-1 rounded-lg border border-slate-700 cursor-pointer"
+                    >
+                      Refresh 🔄
+                    </button>
+                  </div>
 
                   {backendOrders.length === 0 ? (
                     <div className="text-center py-16 text-xs text-gray-400">📦 No active or past orders found.</div>
                   ) : (
                     backendOrders.map((ord, i) => (
-                      <div key={i} className={`${darkMode ? 'bg-gradient-to-br from-slate-800 to-slate-850 border-slate-700/80 shadow-xl shadow-black/20' : 'bg-white border-gray-200 shadow-md'} p-4 rounded-3xl border space-y-2.5 transform hover:scale-[1.01] transition-all`}>
+                      <div
+                        key={i}
+                        className={`${
+                          darkMode
+                            ? 'bg-gradient-to-br from-slate-800 to-slate-850 border-slate-700/80 shadow-xl shadow-black/20'
+                            : 'bg-white border-gray-200 shadow-md'
+                        } p-4 rounded-3xl border space-y-2.5 transform hover:scale-[1.01] transition-all`}
+                      >
                         <div className="flex justify-between items-center font-black">
                           <span className="text-amber-400">{ord.orderId || `#ORD-${ord.id}`}</span>
                           <div className="flex items-center gap-2">
-                            {((ord.status || '').toLowerCase().includes('out for delivery') || ord.deliveryOtp || ord.delivery_otp) && (
+                            {((ord.status || '').toLowerCase().includes('out for delivery') ||
+                              ord.deliveryOtp ||
+                              ord.delivery_otp) && (
                               <span className="bg-amber-500/20 border border-amber-500 text-amber-300 text-[10px] px-2.5 py-0.5 rounded-xl font-black tracking-wider shadow-inner">
                                 OTP: {ord.deliveryOtp || ord.delivery_otp || '----'}
                               </span>
@@ -4458,49 +4805,56 @@ const processOrderCompletion = async (methodName, customTxnId = '') => {
                           </div>
                         </div>
 
-                        <p className="text-slate-300 font-medium"><b>Shop:</b> {ord.shopName || ord.shop}</p>
-                        <p className="text-slate-400 text-[11px]"><b>Items:</b> {ord.items}</p>
-                        
+                        <p className="text-slate-300 font-medium">
+                          <b>Shop:</b> {ord.shopName || ord.shop}
+                        </p>
+                        <p className="text-slate-400 text-[11px]">
+                          <b>Items:</b> {ord.items}
+                        </p>
+
                         <div className="flex justify-between items-center pt-2 border-t border-slate-700/60 text-[11px]">
                           <span className="bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-2.5 py-1 rounded-full font-bold animate-pulse">
                             ● {ord.status}
                           </span>
                           <div className="flex gap-2">
-                            <button onClick={() => setActiveTrackingOrder(ord)} className="bg-gradient-to-r from-[#fc8019] to-amber-500 text-slate-950 px-3 py-1.5 rounded-xl font-black flex items-center gap-1 shadow-md">
+                            <button
+                              onClick={() => setActiveTrackingOrder(ord)}
+                              className="bg-gradient-to-r from-[#fc8019] to-amber-500 text-slate-950 px-3 py-1.5 rounded-xl font-black flex items-center gap-1 shadow-md cursor-pointer"
+                            >
                               <span>🛵 Track</span>
                             </button>
-                            {/* 👇 Rate బటన్ పక్కనే 'Re-Order' బటన్ */}
-         {/* Re-Order Button */}
-<button 
-  onClick={() => {
-    // 1. Order lo unna items ni parse chesi cart loki load cheyadam
-    // Or direct ga ord.items ni cart items ga set cheyadam
-    const reorderItems = [{
-      id: Date.now(),
-      name: ord.items,
-      price: ord.totalAmount || ord.total,
-      qty: 1,
-      shopId: ord.shopId || 1
-    }];
-    
-    setCart(reorderItems);
-    setIsPaymentScreen(true); // Direct ga payment page/screen ki redirect avthundi
-    toast.success(`✓ Re-order items loaded! Please complete payment.`);
-  }} 
-  className="bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 rounded-xl font-black text-[10px] shadow cursor-pointer"
->
-  🔄 Re-Order
-</button>
 
-<button
-  type="button"
-  onClick={() => downloadOrderReceipt(ord)}
-  aria-label="Download"
-  title="Download"
-  className="bg-amber-500 hover:bg-amber-400 text-slate-950 p-1.5 rounded-xl flex items-center justify-center shadow cursor-pointer transition"
->
-  <ReceiptTrayLogo size={14} />
-</button>
+                            <button
+                              onClick={() => {
+                                const reorderItems = [
+                                  {
+                                    id: Date.now(),
+                                    name: ord.items,
+                                    price: ord.totalAmount || ord.total,
+                                    qty: 1,
+                                    shopId: ord.shopId || 1
+                                  }
+                                ];
+
+                                setCart(reorderItems);
+                                setIsPaymentScreen(true);
+                                toast.success('✓ Re-order items loaded! Please complete payment.');
+                              }}
+                              className="bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 rounded-xl font-black text-[10px] shadow cursor-pointer"
+                            >
+                              🔄 Re-Order
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => downloadOrderReceipt(ord)}
+                              aria-label="Download Receipt"
+                              title="Download Receipt"
+                              className="bg-amber-500 hover:bg-amber-400 text-slate-950 px-2.5 py-1.5 rounded-xl font-black text-[10px] flex items-center gap-1 shadow cursor-pointer transition"
+                            >
+                              <Download size={14} />
+                              <span>Receipt</span>
+                            </button>
                           </div>
                         </div>
                       </div>
